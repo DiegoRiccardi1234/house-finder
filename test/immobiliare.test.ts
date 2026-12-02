@@ -67,3 +67,10 @@ test('immobiliare: trova results anche dopo altre query; distingue lista vuota d
   assert.throws(() => parseNextData({ props: { pageProps: {} } }), /results assente/);
   assert.throws(() => parseNextData(data([{}])), /nessun annuncio riconosciuto/);
 });
+
+test('immobiliare: chi pubblica, solo l\'agenzia dichiarata (visto dal vivo il 02/12)', () => {
+  const ag = mapResult(result({ advertiser: { agency: { type: 'agency', displayName: 'Immobilia Avigliana' } } }))!;
+  assert.deepEqual(ag.advertiser, { company: true, name: 'Immobilia Avigliana' });
+  assert.equal(mapResult(result({ advertiser: { agency: null } }))!.advertiser, null);
+  assert.equal(mapResult(result())!.advertiser, null);
+});

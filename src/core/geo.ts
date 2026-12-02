@@ -58,6 +58,12 @@ export function kmOutsidePolygon(p: { lat: number; lng: number }, polygon: LatLn
 /** Oltre questa distanza dal bordo anche una posizione «di quartiere» è sicuramente fuori area. */
 export const ZONE_FAR_KM = 1.5;
 
+/**
+ * Margine per una via precisa appena fuori dal disegno: un'area tracciata a mano non è precisa al
+ * metro (via San Paolo 44 cadeva a 60 m dal bordo). Deciso da Diego il 02/12.
+ */
+export const STREET_MARGIN_KM = 0.3;
+
 /** Abbastanza preciso per decidere "dentro o fuori"? Un quartiere intero no. */
 export function preciseEnough(g: GeoPoint | null | undefined): g is GeoPoint {
   return Boolean(g && (g.precision === 'address' || g.precision === 'street'));

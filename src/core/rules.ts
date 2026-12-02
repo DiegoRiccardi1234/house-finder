@@ -1,9 +1,9 @@
 import type { AutoDecision, StoredListing } from './store.js';
 import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
-import { citySlugOf } from '../config/cities.js';
-import { insidePolygon, kmOutsidePolygon, preciseEnough, ZONE_FAR_KM } from './geo.js';
-import { contactOf, isPaidService } from './contact.js';
+import { citySlugOf, labelOf } from '../config/cities.js';
+import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
+import { contactOf, isPaidService, sameHouseAs } from './contact.js';
 
 /**
  * Le regole del profilo, applicate IN CODICE.
@@ -79,6 +79,24 @@ function zonesFor(city: string | null, p: Profile): CityZones | undefined {
 export const PAID_SERVICE_REASON =
   "servizio a pagamento: l'annuncio stesso dice che chiede una quota per darti i contatti, di case che spesso trovi gratis altrove";
 
+/** Sotto questo voto l'AI mette solo ciò che non è una casa in affitto adatta: commenti, mobili, altre città. */
+export const LOW_SCORE = 10;
+
+const normCity = (s: string): string =>
+  ` ${s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim()} `;
+
+/**
+ * La città scritta nell'annuncio, se è un'altra da quelle cercate. Visto il 02/12: il Marketplace
+ * senza città nell'indirizzo portava 47 annunci su 66 fra Trieste, Udine e Genova, e la città del
+ * record ricadeva sull'unica del profilo. «Torino centro» o «provincia di Torino» restano.
+ */
+export function otherCity(rec: StoredListing, searches: SearchRow[]): string | null {
+  const said = rec.fields?.citta?.trim();
+  if (!said) return null;
+  const same = searches.some((s) => citySlugOf(said) === s.city || normCity(said).includes(normCity(labelOf(s.city))));
+  return same ? null : said;
+}
+
 const tipoLabel = (n: number): string => (n === 1 ? 'monolocale' : n === 2 ? 'bilocale' : n === 3 ? 'trilocale' : `${n} locali`);
 
 /** La prima regola violata, nell'ordine in cui la spiegheresti a voce. */
@@ -91,6 +109,12 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
 
   if (isPaidService(rec.listing)) {
     return { rule: 'servizio', reason: PAID_SERVICE_REASON };
+  }
+
+  const altrove = otherCity(rec, searches);
+  if (altrove) {
+    const cercate = Array.from(new Set(searches.map((s) => labelOf(s.city)))).join(' o ');
+    return { rule: 'citta', reason: `a ${altrove}, non a ${cercate}` };
   }
 
   if (tipologia && NOT_RENTAL.test(tipologia)) {
@@ -120,7 +144,10 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
   const area = zonesFor(city, p)?.area?.polygon;
   if (area && area.length >= 3 && rec.geo) {
     if (preciseEnough(rec.geo) && !insidePolygon(rec.geo, area)) {
-      return { rule: 'area', reason: 'fuori dall\'area disegnata sulla mappa' };
+      const km = kmOutsidePolygon(rec.geo, area);
+      if (km > STREET_MARGIN_KM) {
+        return { rule: 'area', reason: `fuori dall'area disegnata sulla mappa, a ${km.toFixed(1).replace('.', ',')} km dal bordo` };
+      }
     }
     // Solo il quartiere: impreciso, quindi si scarta soltanto se è lontano anche col margine.
     if (rec.geo.precision === 'zone') {
@@ -129,6 +156,13 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
         return { rule: 'area', reason: `quartiere a ${km.toFixed(1).replace('.', ',')} km dall'area disegnata` };
       }
     }
+  }
+
+  // Ultima: le regole sopra spiegano meglio. Qui restano commenti, richieste e mobili in vendita.
+  const score = rec.ai?.score;
+  if (score != null && score < LOW_SCORE) {
+    const why = rec.ai?.verdict?.trim().replace(/[.\s]+$/, '') || "per l'AI non è una casa in affitto adatta";
+    return { rule: 'voto', reason: `voto ${score}: ${why.charAt(0).toLowerCase()}${why.slice(1)}` };
   }
 
   return null;
@@ -154,7 +188,7 @@ export function fbAuthorOf(l: { source: string; desc?: string | null }): string 
 }
 
 const normWord = (s: string | null | undefined): string | null =>
-  s?.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ')
+  s?.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ')
     .replace(/^(la|il|lo|l|zona|quartiere|borgo) /, '').trim() || null;
 
 /**
@@ -188,6 +222,12 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   //    Vale anche per le scelte manuali: è un'informazione, non uno stato.
   for (const rec of list) {
     if (rec.fields) rec.fields.contatto = contactOf(rec.listing, rec.fields.contatto);
+  }
+  // Per i servizi a pagamento: la stessa casa, se qualcun altro l'ha pubblicata ed è in archivio.
+  for (const rec of list) {
+    const same = rec.fields?.contatto === 'servizio' ? sameHouseAs(rec, list) : [];
+    if (same.length) rec.sameHouse = same;
+    else delete rec.sameHouse;
   }
 
   // 1. Le regole del profilo, record per record.

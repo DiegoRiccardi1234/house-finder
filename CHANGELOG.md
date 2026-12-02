@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.8] - 2026-12-02
+
+### Fixed
+
+- Photos from Subito were saved in AVIF, which the vision models refuse: 8 photos out of 10 had no
+  description. The image rule now asks Subito for JPEG/PNG (10 out of 10 described in a real run),
+  and the vision step logs which model failed and why.
+- A listing with a precise street a few metres outside the drawn area was dismissed (via San Paolo
+  44 at 60 m). Streets within 300 m of the border are kept; the reason now says how far it is.
+- Listings from other cities (Marketplace brought Trieste, Udine, Genova…) are dismissed with
+  "a Trieste, non a Torino"; posts the AI scores below 10 (comments, requests, furniture) are
+  dismissed with the AI's own reason.
+- Immobiliare declares the agency on every result: the card now shows "Agenzia · name".
+- "Privato" is shown only when the portal confirms it; a guess from the text reads "Privato?".
+- Subito's "No agenzie" flag (the advertiser refuses agencies) is no longer written in a way the AI
+  read as "this is a private owner"; the AI no longer infers the neighbourhood from the street.
+
+### Added
+
+- Paid-service cards show a warning ("don't pay anything before seeing the house"), the same house
+  if another advertiser published it in the archive, and a "Cerca questa casa altrove" link.
+
 ## [1.9.7] - 2026-12-02
 
 ### Fixed

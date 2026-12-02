@@ -29,7 +29,7 @@ test('subito mapItem: campi base da features + id da URL', () => {
   assert.equal(l.sizeSqm, 55);
   assert.equal(l.zone, 'Torino');
   // thumb = cdnBaseUrl + ?rule= (il base grezzo è 400; il rule lo rende servibile)
-  assert.equal(l.thumb, 'https://images.sbito.it/api/v1/sbt-ads-images-pro/images/60/abc?rule=large-fixed-card-1x-auto');
+  assert.equal(l.thumb, 'https://images.sbito.it/api/v1/sbt-ads-images-pro/images/60/abc?rule=gallery-mobile-1x-auto');
   assert.match(l.desc ?? '', /bilocale arredato/i);
   assert.match(l.desc ?? '', /SCHEDA:/); // include i campi strutturati
 });

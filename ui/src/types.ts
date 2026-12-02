@@ -63,7 +63,7 @@ export interface GeoPoint {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto';
   reason: string;
   at: string;
 }
@@ -87,6 +87,7 @@ export interface StoredListing {
   /** Casa buona ma con un vincolo che ti esclude: chiedi se affittano anche a te. */
   askOwner?: { reason: string } | null;
   alsoIn?: string[];
+  sameHouse?: string[];
   /** Calcolata dal server: distanza in linea d'aria dal punto di riferimento. */
   distanceKm?: number | null;
 }

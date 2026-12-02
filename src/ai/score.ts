@@ -59,7 +59,7 @@ const SYSTEM = [
   '(2) lo VALUTA rispetto ai criteri dell\'utente. Rispondi SEMPRE in italiano e SOLO con JSON valido.',
   '',
   'ESTRAZIONE — usa SOLO ciò che è scritto nel testo/descrizione; se un dato non c\'è, metti null (NON inventare).',
-  'Campi: citta, zona, tipologia, prezzo(numero), spese, m2(numero), locali(numero), bagni(numero), piano,',
+  'Campi: citta, zona (SOLO il quartiere scritto nel testo; mai dedotto dalla via: "pressi piazza Derna" non è "Mirafiori Nord"), tipologia, prezzo(numero), spese, m2(numero), locali(numero), bagni(numero), piano,',
   'ascensore(true/false), arredato("sì"/"parziale"/"no"), classe_energetica, riscaldamento, aria_condizionata(true/false),',
   'disponibile_da, tipo_contratto, vincoli_inquilino(lista, es. "no studenti","solo referenziati","no animali"),',
   'contatto("privato"/"agenzia"; "privato" SOLO se scrive il proprietario stesso: chi si dice "non agenzia" ma offre un',

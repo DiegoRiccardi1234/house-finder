@@ -54,7 +54,12 @@ function requestFor(url: string, model: string): ChatRequest {
  * condiviso fra le foto): prima il primo modello in 429 lasciava senza descrizione tutte le foto.
  * Un errore che non è del modello (foto illeggibile, 5xx) passa al modello dopo ma non lo esclude.
  */
-async function describeOne(url: string, chain: ModelRef[], excluded: Set<string>): Promise<string | null> {
+async function describeOne(
+  url: string,
+  chain: ModelRef[],
+  excluded: Set<string>,
+  errors: Map<string, number> = new Map(),
+): Promise<string | null> {
   if (!chain.length) {
     try {
       const reply = await taskChat('vision', requestFor(url, ''));
@@ -73,6 +78,10 @@ async function describeOne(url: string, chain: ModelRef[], excluded: Set<string>
       recordPenalty(key, 'empty');
       excluded.add(key);
     } catch (error) {
+      // Il motivo si conta, non si perde: il 02/12 un formato rifiutato (422) lasciava 47 foto
+      // su 54 senza descrizione e dal log non si capiva perché.
+      const what = `${ref.model}: ${String((error as Error)?.message ?? error).slice(0, 60)}`;
+      errors.set(what, (errors.get(what) ?? 0) + 1);
       const reason = classifyFailure(error);
       if (reason) {
         recordPenalty(key, reason);
@@ -124,17 +133,21 @@ export async function describePhotos(
   log(`[vision] descrivo ${withPhoto.length} foto — ${ref ? `modello ${ref.provider}/${ref.model}` : 'connessione del task'}`
     + (chain.length > 1 ? ` (ripiego: ${chain.slice(1).map((r) => `${r.provider}/${r.model}`).join(', ')})` : ''));
   const excluded = new Set<string>();
+  const errors = new Map<string, number>();
   for (let i = 0; i < withPhoto.length; i += CONCURRENCY) {
     const chunk = withPhoto.slice(i, i + CONCURRENCY);
     const results = await Promise.all(
       chunk.map(async (l) => {
         const src = await imageSourceFor(l, cached);
-        const d = src ? await describeOne(src, chain, excluded) : null;
+        const d = src ? await describeOne(src, chain, excluded, errors) : null;
         return { key: dedupKey(l), d };
       }),
     );
     for (const r of results) if (r.d) out.set(r.key, r.d);
     log(`[vision] ${Math.min(i + CONCURRENCY, withPhoto.length)}/${withPhoto.length} foto`);
+  }
+  if (errors.size) {
+    log(`[vision] errori: ${[...errors].map(([what, n]) => `${what} ×${n}`).join(' · ')}`);
   }
   if (chain.length && excluded.size === chain.length) {
     log('[vision] tutti i modelli vision hanno fallito (limite o errore): foto senza descrizione in questa run');

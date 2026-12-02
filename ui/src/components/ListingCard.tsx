@@ -7,7 +7,12 @@ import { Kicker } from '../ui/Kicker';
 import { cx } from '../ui/cx';
 import { safeHref } from '../api';
 
-function FieldChips({ f, by }: { f: ListingFields; by?: string | null }) {
+/**
+ * `confirmed`: chi pubblica lo dice il portale (Subito, Immobiliare). Senza, «privato» è solo il
+ * parere dell'AI, e il 02/12 un annuncio di Torino Locazioni salvato prima della 1.9.7 risultava
+ * «Privato»: lo si mostra col punto di domanda.
+ */
+function FieldChips({ f, by, confirmed }: { f: ListingFields; by?: string | null; confirmed: boolean }) {
   return (
     <div className="flex flex-wrap gap-1">
       {f.arredato && (
@@ -20,10 +25,12 @@ function FieldChips({ f, by }: { f: ListingFields; by?: string | null }) {
       {f.ascensore != null && <Badge>{f.ascensore ? 'Ascensore' : 'No ascensore'}</Badge>}
       {f.tipo_contratto && <Badge>{f.tipo_contratto}</Badge>}
       {f.contatto && (
-        <Badge tone={f.contatto === 'privato' ? 'ok' : f.contatto === 'servizio' ? 'danger' : 'neutral'}>
-          {f.contatto === 'privato' ? 'Privato' : f.contatto === 'servizio' ? 'Servizio a pagamento' : 'Agenzia'}
-          {f.contatto !== 'privato' && by ? ` · ${by}` : ''}
-        </Badge>
+        <span title={f.contatto === 'privato' && !confirmed ? "Lo dice l'AI dal testo, il portale non lo conferma: chiedi se ci sono costi d'agenzia" : undefined}>
+          <Badge tone={f.contatto === 'privato' ? (confirmed ? 'ok' : 'neutral') : f.contatto === 'servizio' ? 'danger' : 'neutral'}>
+            {f.contatto === 'privato' ? (confirmed ? 'Privato' : 'Privato?') : f.contatto === 'servizio' ? 'Servizio a pagamento' : 'Agenzia'}
+            {f.contatto !== 'privato' && by ? ` · ${by}` : ''}
+          </Badge>
+        </span>
       )}
       {f.vincoli_inquilino.slice(0, 3).map((v, i) => (
         <Badge key={i} tone="danger">
@@ -150,6 +157,50 @@ function AskOwner({ rec, tenant }: { rec: StoredListing; tenant?: Tenant | null 
   );
 }
 
+/**
+ * La ricerca da aprire per trovare la stessa casa pubblicata dal proprietario: via, tipo, prezzo.
+ * È un link: la apre l'utente dal suo browser, l'app non manda niente a nessuno.
+ */
+export function searchElsewhereUrl(rec: StoredListing): string {
+  const f = rec.fields;
+  const via = f?.indirizzo?.trim() || rec.listing.title;
+  const parts = [via, f?.tipologia, 'affitto', f?.citta ?? rec.city ?? '', rec.listing.price ?? f?.prezzo ? `${rec.listing.price ?? f?.prezzo} euro` : '']
+    .filter(Boolean)
+    .join(' ');
+  return `https://www.google.com/search?q=${encodeURIComponent(parts)}`;
+}
+
+/** Servizio a pagamento: l'avviso, le copie della stessa casa trovate in archivio e la ricerca altrove. */
+function PaidService({ rec }: { rec: StoredListing }) {
+  const name = rec.listing.advertiser?.name;
+  return (
+    <div className="rounded-[var(--radius-btn)] border border-danger/40 bg-danger/10 px-3 py-2 text-sm">
+      <p className="text-ink">
+        <b>Servizio a pagamento{name ? ` (${name})` : ''}:</b> chiede una quota per darti i contatti. Non pagare
+        niente prima di aver visto la casa.
+      </p>
+      {rec.sameHouse && rec.sameHouse.length > 0 && (
+        <p className="mt-1 text-ink-soft">
+          Forse la stessa casa:{' '}
+          {rec.sameHouse.map((u, i) => (
+            <a key={u} href={safeHref(u)} target="_blank" rel="noreferrer" className="font-medium text-accent underline">
+              {i === 0 ? '' : ', '}annuncio {i + 1}
+            </a>
+          ))}
+        </p>
+      )}
+      <a
+        href={searchElsewhereUrl(rec)}
+        target="_blank"
+        rel="noreferrer"
+        className="mt-1 inline-block text-xs font-medium text-accent underline-offset-2 hover:underline"
+      >
+        Cerca questa casa altrove
+      </a>
+    </div>
+  );
+}
+
 export function ListingCard({
   rec,
   onStatus,
@@ -218,8 +269,9 @@ export function ListingCard({
           </p>
         )}
         {rec.askOwner && rec.status !== 'dismissed' && <AskOwner rec={rec} tenant={tenant} />}
+        {rec.fields?.contatto === 'servizio' && <PaidService rec={rec} />}
 
-        {rec.fields && <FieldChips f={rec.fields} by={l.advertiser?.name} />}
+        {rec.fields && <FieldChips f={rec.fields} by={l.advertiser?.name} confirmed={l.advertiser != null} />}
 
         {rec.ai && (
           <>

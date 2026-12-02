@@ -47,8 +47,10 @@ export function buildDesc(it: SubitoItem): string | null {
   const feats: string[] = [];
   const arred = label('/furnished');
   if (arred) feats.push(`Arredato: ${arred}`);
+  // `/nosalesman` = l'inserzionista non vuole essere contattato da agenzie. Scritto «No agenzie»
+  // l'AI lo leggeva come «è un privato», anche sugli annunci di agenzie e servizi (02/12).
   const nosales = label('/nosalesman');
-  if (nosales) feats.push(`No agenzie: ${nosales}`);
+  if (nosales) feats.push(`Non vuole essere contattato da agenzie: ${nosales}`);
   const asc = label('/elevator');
   if (asc) feats.push(`Ascensore: ${asc}`);
   const risc = label('/heating');

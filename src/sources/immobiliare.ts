@@ -20,6 +20,8 @@ export interface ImmResult {
     title?: string;
     price?: { value?: number };
     properties?: ImmProperty[];
+    /** Visto dal vivo il 02/12: `agency.type` "agency" e `displayName` su tutti i 25 risultati di Torino. */
+    advertiser?: { agency?: { type?: string; displayName?: string } | null };
   };
 }
 interface ImmNextData {
@@ -69,7 +71,18 @@ export function mapResult(r: ImmResult): Listing | null {
     thumb: thumb ?? null,
     desc: buildDesc(prop),
     geo: immGeo(prop?.location),
+    advertiser: immAdvertiser(re.advertiser),
   };
+}
+
+/**
+ * Chi pubblica. Solo il caso visto dal vivo: un'agenzia dichiarata. Un privato non l'abbiamo mai
+ * visto in questi dati, quindi senza agenzia si lascia decidere all'AI (`null`), non si indovina.
+ */
+export function immAdvertiser(a: NonNullable<ImmResult['realEstate']>['advertiser']): Listing['advertiser'] {
+  const ag = a?.agency;
+  if (ag?.type !== 'agency') return null;
+  return { company: true, name: ag.displayName?.trim() || null };
 }
 
 /**

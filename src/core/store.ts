@@ -31,6 +31,8 @@ export interface StoredListing {
   askOwner?: { reason: string } | null;
   /** Lo stesso post pubblicato altrove (altri gruppi FB): gli indirizzi dei doppioni. */
   alsoIn?: string[];
+  /** Solo sui servizi a pagamento: la stessa casa pubblicata da altri, trovata nell'archivio. */
+  sameHouse?: string[];
   /**
    * Quando l'utente (UI o agente) ha scelto lo stato a mano. Da lì le regole non toccano più
    * l'annuncio, nemmeno se lo stato scelto è «nuovo»: rimetterlo fra i nuovi è una scelta.
@@ -39,7 +41,7 @@ export interface StoredListing {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto';
   reason: string;
   at: string; // ISO
 }
@@ -156,6 +158,7 @@ export class ListingStore {
     if (prev?.auto) rec.auto = prev.auto;
     if (prev?.askOwner) rec.askOwner = prev.askOwner;
     if (prev?.alsoIn?.length) rec.alsoIn = prev.alsoIn;
+    if (prev?.sameHouse?.length) rec.sameHouse = prev.sameHouse;
     if (prev?.manualAt) rec.manualAt = prev.manualAt;
     this.items[key] = rec;
     return rec;

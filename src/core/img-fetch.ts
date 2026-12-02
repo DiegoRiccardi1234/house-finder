@@ -39,8 +39,13 @@ export function imageHeaders(host: string): Record<string, string> {
   };
 }
 
-/** Il `cdnBaseUrl` grezzo di Subito non è servibile (400): serve il `?rule=` delle card. */
-export const SUBITO_IMG_RULE = process.env.SUBITO_IMG_RULE ?? 'large-fixed-card-1x-auto';
+/**
+ * Il `cdnBaseUrl` grezzo di Subito non è servibile (400): serve un `?rule=`. Il formato lo decide la
+ * regola, non l'header Accept: verificato il 02/12 su 8 foto, `large-fixed-card-1x-auto` (quella
+ * delle card) dà sempre AVIF, che i modelli vision rifiutano (422: 8 foto su 10 senza descrizione);
+ * `gallery-mobile-1x-auto` dà JPEG o PNG, ~600 px, e va bene sia per la card sia per la vision.
+ */
+export const SUBITO_IMG_RULE = process.env.SUBITO_IMG_RULE ?? 'gallery-mobile-1x-auto';
 
 /**
  * Ripara gli URL immagine che i portali non servono così come li pubblicano.

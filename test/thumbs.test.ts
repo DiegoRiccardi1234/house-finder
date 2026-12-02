@@ -54,11 +54,11 @@ test('cacheKey: la firma volatile di Facebook non conta, il path sì', () => {
   assert.equal(cacheKey(FB_A), cacheKey(FB_B));
   assert.notEqual(cacheKey(FB_A), cacheKey(FB_A.replace('740521587', '999999999')));
   // Altrove la query È l'immagine: su Subito `?rule=` decide la dimensione servita.
-  assert.notEqual(cacheKey(SUBITO), cacheKey(`${SUBITO}?rule=large-fixed-card-1x-auto`));
+  assert.notEqual(cacheKey(SUBITO), cacheKey(`${SUBITO}?rule=gallery-mobile-1x-auto`));
 });
 
 test('normalizeImageUrl: il `?rule=` di Subito è obbligatorio, altrove non si tocca niente', () => {
-  assert.match(normalizeImageUrl(SUBITO), /\?rule=large-fixed-card-1x-auto$/);
+  assert.match(normalizeImageUrl(SUBITO), /\?rule=gallery-mobile-1x-auto$/);
   assert.equal(normalizeImageUrl(`${SUBITO}?rule=custom`), `${SUBITO}?rule=custom`);
   assert.equal(normalizeImageUrl(FB_A), FB_A);
   assert.equal(normalizeImageUrl('non-un-url'), 'non-un-url');
@@ -80,7 +80,7 @@ test('cacheThumb: scarica una volta sola e ritorna il percorso pubblico', async 
     assert.ok(isCachedThumb(p));
     assert.equal(stub.calls.length, 1);
     // L'URL parte senza `?rule=`: viene normalizzato prima del download.
-    assert.match(stub.calls[0], /rule=large-fixed-card-1x-auto/);
+    assert.match(stub.calls[0], /rule=gallery-mobile-1x-auto/);
 
     // Seconda chiamata: hit di cache, nessuna richiesta in più.
     const again = await cacheThumb(SUBITO);

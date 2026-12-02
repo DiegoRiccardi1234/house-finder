@@ -122,6 +122,16 @@ test('area: fuori solo se la posizione è precisa', () => {
   assert.equal(checkRules(approssimata, profile()), null);
 });
 
+test('area: una via precisa entro 300 m dal bordo resta, oltre si scarta con la distanza', () => {
+  // Bordo nord dell'area a 45.06: 45.062 è ~0,2 km fuori (via San Paolo 44 era a 60 m).
+  const bordo = rec({ geo: { lat: 45.062, lng: 7.65, precision: 'address', source: 'geocode' } });
+  assert.equal(checkRules(bordo, profile()), null);
+  // 45.07 è ~1,1 km fuori.
+  const v = checkRules(rec({ geo: { lat: 45.07, lng: 7.65, precision: 'address', source: 'geocode' } }), profile());
+  assert.equal(v?.rule, 'area');
+  assert.match(v!.reason, /a 1,1 km dal bordo/);
+});
+
 test('solo studenti: voto basso scartato, voto alto «da chiedere»', () => {
   const basso = rec({ ai: { score: 40, verdict: '', pros: [], cons: [], worthVisit: false } }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });
   const alto = rec({ ai: { score: 80, verdict: '', pros: [], cons: [], worthVisit: true } }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });
@@ -282,4 +292,27 @@ test('servizio a pagamento: scartato col motivo, contatto corretto anche sui pre
   assert.equal(preferito.fields?.contatto, 'servizio');
   assert.equal(nuovo.fields?.contatto, 'servizio');
   assert.equal(r.dismissed, 1);
+});
+
+test('altra città: scartato col nome, Torino scritto in altri modi resta', () => {
+  const trieste = checkRules(rec({}, { citta: 'Trieste' }), profile());
+  assert.equal(trieste?.rule, 'citta');
+  assert.equal(trieste?.reason, 'a Trieste, non a Torino');
+  assert.equal(checkRules(rec({}, { citta: 'Bibione' }), profile())?.rule, 'citta');
+  for (const citta of ['Torino', 'torino (TO)', 'Torino centro', 'Provincia di Torino', null]) {
+    assert.equal(checkRules(rec({}, { citta }), profile()), null, String(citta));
+  }
+});
+
+test('voto sotto 10: scartato col giudizio dell\'AI, 10 e oltre restano', () => {
+  const commento = rec({ ai: { score: 0, verdict: 'Non è un annuncio: solo una richiesta di contatto.', pros: [], cons: [], worthVisit: false } }, { tipologia: null });
+  const v = checkRules(commento, profile());
+  assert.equal(v?.rule, 'voto');
+  assert.equal(v?.reason, 'voto 0: non è un annuncio: solo una richiesta di contatto');
+  const dieci = rec({ ai: { score: 10, verdict: 'Mediocre', pros: [], cons: [], worthVisit: false } });
+  assert.equal(checkRules(dieci, profile()), null);
+  // Un preferito con voto basso non si tocca: è una scelta.
+  const scelto = rec({ status: 'favorite', manualAt: NOW, ai: { score: 3, verdict: 'x', pros: [], cons: [], worthVisit: false } });
+  applyRules([scelto], profile(), NOW);
+  assert.equal(scelto.status, 'favorite');
 });
