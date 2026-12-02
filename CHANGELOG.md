@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A private Facebook group the account has not joined failed with "Timeout 15000ms exceeded". It
+  now says so ("gruppo privato e non sei iscritto"); joining stays the user's choice.
+
 ## [1.9.9] - 2026-12-02
 
 ### Fixed

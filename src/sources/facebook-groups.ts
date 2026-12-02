@@ -109,7 +109,18 @@ export async function scrapeGroups(
     try {
       const url = g.url.replace(/\/?$/, '/') + '?sorting_setting=CHRONOLOGICAL';
       await gotoResilient(page, url);
-      await page.waitForSelector('div[role="feed"] div[role="article"]', { state: 'attached', timeout: 15_000 });
+      // Il feed: i post stanno in `[aria-posinset]` (i soli `role=article` ora sono commenti).
+      try {
+        await page.waitForSelector('div[role="feed"] [aria-posinset], div[role="feed"] div[role="article"]', { state: 'attached', timeout: 15_000 });
+      } catch (e) {
+        // Visto il 02/12: un gruppo privato a cui l'account non è iscritto non ha feed, e l'errore
+        // era un timeout incomprensibile. Iscriversi è una scelta dell'utente: l'app non lo fa mai.
+        const text = await page.evaluate('document.body ? document.body.innerText.slice(0, 3000) : ""').then(String).catch(() => '');
+        if (/Solo i membri possono vedere|Only members can see|Iscriviti al gruppo|Join group/i.test(text)) {
+          throw new Error('gruppo privato e non sei iscritto: iscriviti da Facebook oppure toglilo dall\'elenco');
+        }
+        throw e;
+      }
       // FB VIRTUALIZZA il feed: gli article fuori schermo vengono rimossi dal DOM. Estraendo una
       // sola volta a fine scroll se ne vedono ~4. Quindi estrai DOPO OGNI scroll e accumula.
       const raw = new Map<string, RawPost>();
