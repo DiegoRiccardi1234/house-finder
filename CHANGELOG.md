@@ -6,11 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.9] - 2026-12-02
+
 ### Fixed
 
+- Facebook groups: posts were almost never read. Facebook now marks only comments with
+  `role="article"`, so the scraper saw comments (46 of 47 saved items). Posts are read from the
+  feed item (`aria-posinset`, `story_message`), their link comes from the date link (revealed by
+  hovering, never clicking) or the photos; comments keep their own id instead of the post's.
+  A live run on two groups found 38 offers, 34 of them posts.
+- "Sto cercando / cerchiamo / stiamo cercando" followed by a kind of home is a request, not an
+  offer; "cerchiamo studentessa" inside an offer still counts as an offer.
+- Scores given before the app knew who publishes (portal data, paid services) are redone once,
+  for visible listings only, telling the AI who publishes (via Gorizia: 90 to 72).
 - Turning on Marketplace saved an address without a city, so Facebook followed the account's
   location (Trieste, Udine, Genova). For Torino it now searches /marketplace/turin/ ("torino" is not
   a valid Facebook city name); other cities keep the generic address until checked.
+
+### Added
+
+- Listings removed from the portal: after a search, visible listings it no longer found are
+  opened (at most 20, each at most once every 20 hours). Subito 410, Immobiliare and Idealista
+  "non più disponibile / pubblicato" mark them removed; anything else changes nothing. Managed
+  listings are dismissed with the reason, favourites and contacted ones show "Non più online".
 
 ## [1.9.8] - 2026-12-02
 

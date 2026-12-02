@@ -316,3 +316,16 @@ test('voto sotto 10: scartato col giudizio dell\'AI, 10 e oltre restano', () => 
   applyRules([scelto], profile(), NOW);
   assert.equal(scelto.status, 'favorite');
 });
+
+test('fbAuthorOf: post principale («Nome · post»)', () => {
+  assert.equal(fbAuthorOf({ source: 'fb-group', desc: '[G · torino] Vadim Smirnov · post TORINO, camera in affitto' }), 'vadim smirnov');
+});
+
+test('tolto dal portale: scartato col motivo, un preferito resta preferito', () => {
+  const v = checkRules(rec({ goneAt: '2026-12-02T20:00:00.000Z' }), profile());
+  assert.equal(v?.rule, 'rimosso');
+  assert.match(v!.reason, /tolto dal portale \(controllato il 02\/12\)/);
+  const fav = rec({ status: 'favorite', manualAt: NOW, goneAt: '2026-12-02T20:00:00.000Z' });
+  applyRules([fav], profile(), NOW);
+  assert.equal(fav.status, 'favorite');
+});

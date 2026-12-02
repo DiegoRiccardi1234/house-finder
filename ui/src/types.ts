@@ -63,7 +63,7 @@ export interface GeoPoint {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso';
   reason: string;
   at: string;
 }
@@ -88,6 +88,7 @@ export interface StoredListing {
   askOwner?: { reason: string } | null;
   alsoIn?: string[];
   sameHouse?: string[];
+  goneAt?: string;
   /** Calcolata dal server: distanza in linea d'aria dal punto di riferimento. */
   distanceKm?: number | null;
 }

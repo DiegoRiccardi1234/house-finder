@@ -20,6 +20,18 @@ export function parsePostId(href: string | null | undefined): string | null {
   return null;
 }
 
+/**
+ * L'id dell'elemento di un gruppo: il post, oppure `post_c<commento>` per un commento.
+ * Prima un commento prendeva l'id del suo post: post e commenti dello stesso thread si
+ * sovrascrivevano a vicenda, e su 47 elementi salvati 46 erano commenti (02/12).
+ */
+export function fbItemId(href: string | null | undefined): string | null {
+  const post = parsePostId(href);
+  if (!post) return null;
+  const comment = href?.match(/[?&]comment_id=(\d+)/)?.[1];
+  return comment ? `${post}_c${comment}` : post;
+}
+
 /** Estrae l'id di un item da un link Marketplace. */
 export function parseMarketplaceId(href: string | null | undefined): string | null {
   if (!href) return null;
@@ -105,6 +117,11 @@ const DWELLING =
 // "Cerco inquilino" e "scrivetemi" sono normali frasi del locatore, non ricerche di casa.
 const DEMAND =
   /\b(?:cerco|cercasi)\b(?!\s+(?:(?:un[ao]?|un')\s*)?(?:inquilin[oaie]|coinquilin[oaie]|affittuar[ioa]|locatari[oaie])\b)|in cerca|sono interess|sono intres|ti ho scritto|poss[oi]\s+(avere|venire|sapere)|potre[ib]{1,2}\s+(avere|sapere|venire)|qualcun[oa]\s+(ha|sa|cerca)|ancora\s+(disponibil|liber)|(è|e')\s*ancora\s*(liber|disponibil)|libera\?|disponibile\?|\?\s*$/i;
+// «Sto cercando / cerchiamo / stiamo cercando» + un tipo di casa: chi cerca, non chi offre. Solo
+// con la casa dopo, perché «cerchiamo studentesse» o «cerchiamo un inquilino» stanno nelle offerte.
+// Visti il 02/12 fra i post principali dei gruppi, che prima non arrivavano.
+const SEEKING_HOME =
+  /\b(?:(?:sto|stiamo|stanno)\s+cercando|cerchiamo)\b[^.!?\n]{0,40}?\b(?:casa|appartament|stanz|camer|posto\s*letto|monolocal|bilocal|trilocal|alloggio|sistemazion)/i;
 // Vendita (arredamento, ecc.), non affitto.
 const SALE = /\bvendo\b|vendesi|in vendita|\bvend[eo]\b/i;
 
@@ -120,6 +137,7 @@ export function looksLikeListing(text: string): boolean {
   if (!DWELLING.test(t)) return false;
   if (SALE.test(t)) return false;
   if (DEMAND.test(t)) return false;
+  if (SEEKING_HOME.test(t)) return false;
   return true;
 }
 

@@ -75,3 +75,21 @@ export function sameHouseAs(service: StoredListing, others: StoredListing[]): st
   }
   return out;
 }
+
+/** Chi pubblica, solo se lo sa il codice (testo del servizio o dato del portale). Mai il parere dell'AI. */
+export function knownContact(l: Listing): ContactType | null {
+  return contactOf(l, null);
+}
+
+/**
+ * La riga da mettere in testa alla descrizione per l'AI: un dato certo, così non lo indovina dal
+ * testo (il 02/12 via Gorizia aveva 90 con «+ Privato, senza agenzia», ed era un servizio a pagamento).
+ */
+export function publisherNote(l: Listing): string | null {
+  const c = knownContact(l);
+  const name = l.advertiser?.name ? ` «${l.advertiser.name}»` : '';
+  if (c === 'servizio') return `CHI PUBBLICA (dato certo): servizio a pagamento${name}, chiede una quota per dare i contatti del proprietario. Non è un privato.`;
+  if (c === 'agenzia') return `CHI PUBBLICA (dato del portale): agenzia${name}.`;
+  if (c === 'privato') return 'CHI PUBBLICA (dato del portale): privato.';
+  return null;
+}

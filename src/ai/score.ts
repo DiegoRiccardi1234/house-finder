@@ -62,7 +62,7 @@ const SYSTEM = [
   'Campi: citta, zona (SOLO il quartiere scritto nel testo; mai dedotto dalla via: "pressi piazza Derna" non è "Mirafiori Nord"), tipologia, prezzo(numero), spese, m2(numero), locali(numero), bagni(numero), piano,',
   'ascensore(true/false), arredato("sì"/"parziale"/"no"), classe_energetica, riscaldamento, aria_condizionata(true/false),',
   'disponibile_da, tipo_contratto, vincoli_inquilino(lista, es. "no studenti","solo referenziati","no animali"),',
-  'contatto("privato"/"agenzia"; "privato" SOLO se scrive il proprietario stesso: chi si dice "non agenzia" ma offre un',
+  'contatto("privato"/"agenzia"/"servizio"; "privato" SOLO se scrive il proprietario stesso: chi si dice "non agenzia" ma offre un',
   '"servizio informativo", una "banca dati" o chiede una quota è "agenzia"; "No agenzie" nella scheda non prova niente), riassunto(1 frase),',
   'indirizzo (la via/corso/piazza scritta nel titolo o nel testo, col civico se c’è: anche senza civico va bene, es. "via Gorizia";',
   'oppure incrocio "via X angolo via Y"; SOLO se scritto; mai il quartiere da solo),',
@@ -82,6 +82,10 @@ const SYSTEM = [
   '- Zona non indicata → non scartare per zona, segnala l\'incertezza nei cons.',
   'Lo score valuta LA CASA (tipologia, zona, prezzo, arredo, stato): NON abbassarlo per i vincoli sull’inquilino,',
   'che vanno solo in conflitto_inquilino (li gestisce l’app). Se ci sono, citali nei cons.',
+  '',
+  'CHI PUBBLICA: se la descrizione inizia con "CHI PUBBLICA", è un dato certo: usalo per contatto e non contraddirlo nei pros.',
+  'Un servizio a pagamento (chiede una quota per i contatti) è un costo in più e un rischio: mettilo nei cons e abbassa lo score',
+  'quanto ritieni giusto; la casa può comunque essere buona.',
   '',
   'Dai anche: verdict (una riga), pros (max 3), cons (max 3), worthVisit (true/false).',
 ].join('\n');
@@ -125,6 +129,7 @@ export function normArredato(v: string | null): Furnished | null {
 }
 function normContatto(v: string | null): ContactType | null {
   if (!v) return null;
+  if (/servizio|a pagamento/i.test(v)) return 'servizio';
   if (/agenzia|immobiliar|agency/i.test(v)) return 'agenzia';
   if (/privat/i.test(v)) return 'privato';
   return null;

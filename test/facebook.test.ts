@@ -224,3 +224,22 @@ test('Facebook: aggiorna la stessa card idratata e conserva quelle uscite dal DO
     assert.ok(records.some((l) => l.id === '43'), 'preserva la card virtualizzata uscita dal DOM');
   }
 });
+
+test('fbItemId: post e commento hanno id diversi (prima il commento prendeva quello del post)', async () => {
+  const { fbItemId } = await import('../src/sources/fb-parse.js');
+  assert.equal(fbItemId('https://www.facebook.com/groups/1985/posts/3380645335454452/'), '3380645335454452');
+  assert.equal(fbItemId('https://www.facebook.com/groups/1985/posts/3380645335454452/?comment_id=338223'), '3380645335454452_c338223');
+  assert.equal(fbItemId('https://www.facebook.com/groups/1985/user/123/'), null);
+});
+
+test('looksLikeListing: «sto cercando / cerchiamo» + casa è una richiesta, non un\'offerta', () => {
+  for (const demand of [
+    'Salve sto cercando un posto letto/stanza a Torino zona Orbassano',
+    'CERCHIAMO APPARTAMENTO IN AFFITTO A TORINO!',
+    'Buongiorno, siamo una coppia e stiamo cercando una casa in affitto a Torino',
+  ]) assert.equal(looksLikeListing(demand), false, demand);
+  for (const offer of [
+    'Libera subito, camera in via Susa 42 Torino, cerchiamo studentessa tranquilla',
+    'Affittasi bilocale arredato, cerchiamo un inquilino referenziato. 650 euro',
+  ]) assert.equal(looksLikeListing(offer), true, offer);
+});

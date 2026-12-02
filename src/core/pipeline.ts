@@ -10,6 +10,7 @@ import { scoreBatch, configured as aiConfigured, type ScoreResult } from '../ai/
 import { describePhotos, visionConfigured } from '../ai/vision.js';
 import { cacheThumbs, isCachedThumb, pruneThumbs } from './thumbs.js';
 import { beginScoringTask, endScoringTask } from '../ai/endpoint-health.js';
+import { knownContact, publisherNote } from './contact.js';
 
 /**
  * Pipeline importabile: raccoglie annunci dai canali, li de-duplica, li valuta con l'AI e
@@ -36,6 +37,8 @@ export interface RunOptions {
    * `false` = non cercare (test, prove offline).
    */
   geocode?: false | ((address: string, city: string, bbox: [number, number, number, number] | null) => Promise<GeoPoint | null>);
+  /** Se aprire le pagine degli annunci spariti dai risultati per sapere se sono tolti. Default sì. */
+  checkGone?: boolean;
 }
 
 export interface RunResult {
@@ -156,7 +159,7 @@ export async function ingest(
     const enriched = scoreTargets.map((l) => {
       const v = visions.get(dedupKey(l));
       // FOTO prima del testo: la descrizione si taglia a 1500 caratteri, e in coda andava persa.
-      return v ? { ...l, desc: [`FOTO: ${v}`, l.desc].filter(Boolean).join('\n') } : l;
+      return forAi(l, v);
     });
     try {
       log(`[${channel}] valuto ${enriched.length} annunci con l'AI…`);
@@ -194,6 +197,7 @@ export async function ingest(
           ai: res?.ai ?? null,
           fields: res?.fields ?? null,
           visionSummary: visions.get(key) ?? null,
+          ...(res ? { scoredContact: knownContact(l) } : {}),
           photos: photo ? [photo] : [],
           notified: false,
           ...(city ? { city } : {}),
@@ -203,7 +207,7 @@ export async function ingest(
         // `photos` solo se abbiamo appena messo in cache la foto (self-heal degli URL scaduti).
         store.upsert(l, now, {
           ...(local ? { photos: [local] } : {}),
-          ...(res ? { ai: res.ai, fields: res.fields, visionSummary: visions.get(key) } : {}),
+          ...(res ? { ai: res.ai, fields: res.fields, visionSummary: visions.get(key), scoredContact: knownContact(l) } : {}),
           ...(city ? { city } : {}),
           ...(geo ? { geo } : {}),
         });
@@ -445,6 +449,19 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           }
         }
       }
+      // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
+      // Solo per i portali che hanno risposto, altrimenti «non trovato» non vuol dire niente.
+      if (opts.checkGone !== false) {
+        try {
+          const { GONE_SOURCES, goneCandidates, markGone } = await import('./gone.js');
+          const answered = active.map((s) => s.name).filter((n) => succeededBy.get(n as ChannelId) && (GONE_SOURCES as readonly string[]).includes(n));
+          const seen = new Set([...collectedBy.values()].flat().map(dedupKey));
+          const now = new Date().toISOString();
+          await markGone(ctx, goneCandidates(opts.store.all(), answered, seen, now), now, log);
+        } catch (e) {
+          log(`[controllo] annunci tolti: non riuscito (${(e as Error).message})`);
+        }
+      }
     } finally {
       await ctx.close();
     }
@@ -462,6 +479,59 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
     results.push(r);
   }
   return results;
+}
+
+/**
+ * L'annuncio come lo legge l'AI: chi pubblica (se lo sa il codice), poi la descrizione delle foto,
+ * poi il testo. Tutto in testa perché la descrizione si taglia a 1500 caratteri.
+ */
+export function forAi(l: Listing, vision?: string | null): Listing {
+  const head = [publisherNote(l), vision ? `FOTO: ${vision}` : null].filter(Boolean);
+  return head.length ? { ...l, desc: [...head, l.desc].filter(Boolean).join('\n') } : l;
+}
+
+/** Quanti voti rifare al massimo in una scansione. */
+const RESCORE_PER_RUN = 10;
+
+/**
+ * Annunci visibili il cui «chi pubblica» è cambiato dopo il voto: il portale letto dopo (1.9.7),
+ * un servizio a pagamento riconosciuto dopo. L'AI li rivaluta una volta, col dato giusto.
+ * Deciso da Diego il 02/12: solo questi, non tutto l'archivio.
+ */
+export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE_PER_RUN): StoredListing[] {
+  const out: StoredListing[] = [];
+  for (const r of records) {
+    if (r.status === 'dismissed' || !r.ai) continue;
+    const now = knownContact(r.listing);
+    if (now == null || r.scoredContact === now) continue;
+    out.push(r);
+  }
+  return out.sort((a, b) => (b.ai?.score ?? 0) - (a.ai?.score ?? 0)).slice(0, limit);
+}
+
+/** Rifà il voto di `rescoreTargets`. Ritorna quanti ne ha rifatti. Non lancia. */
+export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<number> {
+  const targets = rescoreTargets(store.all());
+  if (!targets.length || !aiConfigured()) return 0;
+  log(`[rivaluto] ${targets.length} annunci: chi pubblica è cambiato dopo il voto`);
+  try {
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary)), log, { resetPenalties: false });
+    let done = 0;
+    for (const r of targets) {
+      const res = scores.get(r.key);
+      if (!res) continue;
+      const before = r.ai?.score;
+      r.ai = res.ai;
+      r.fields = res.fields;
+      r.scoredContact = knownContact(r.listing);
+      done++;
+      log(`[rivaluto] ${r.listing.title.slice(0, 50)}: ${before ?? '-'} → ${res.ai.score}`);
+    }
+    return done;
+  } catch (e) {
+    log(`[rivaluto] non riuscito: ${(e as Error).message}`);
+    return 0;
+  }
 }
 
 /** Quanto è precisa una posizione: serve a non sostituirne una buona con una peggiore. */
@@ -666,6 +736,16 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
     }
     results.push(result);
     await save('facebook', [result], checkpoint);
+  }
+
+  // Voti dati senza sapere chi pubblica davvero: si rifanno (pochi, solo i visibili).
+  if (!saveFailed && (opts.score ?? aiConfigured())) {
+    const checkpoint = opts.store.checkpoint();
+    const n = await rescoreChanged(opts.store, log);
+    if (n) {
+      applyRules(opts.store.all(), loadProfile(), new Date().toISOString());
+      await save('rivaluto', [], checkpoint);
+    }
   }
 
   // Le miniature degli annunci potati resterebbero su disco per sempre. Best-effort: una pulizia

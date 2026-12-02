@@ -271,6 +271,11 @@ export function ListingCard({
         {rec.askOwner && rec.status !== 'dismissed' && <AskOwner rec={rec} tenant={tenant} />}
         {rec.fields?.contatto === 'servizio' && <PaidService rec={rec} />}
 
+        {rec.goneAt && (
+          <p className="rounded-[var(--radius-btn)] border border-danger/40 bg-danger/10 px-3 py-1.5 text-sm text-ink">
+            <b>Non più online:</b> il portale dice che l'annuncio è stato tolto.
+          </p>
+        )}
         {rec.fields && <FieldChips f={rec.fields} by={l.advertiser?.name} confirmed={l.advertiser != null} />}
 
         {rec.ai && (

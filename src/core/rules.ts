@@ -107,6 +107,12 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
   const f = rec.fields;
   const tipologia = f?.tipologia ?? null;
 
+  if (rec.goneAt) {
+    const d = new Date(rec.goneAt);
+    const when = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return { rule: 'rimosso', reason: `tolto dal portale (controllato il ${when})` };
+  }
+
   if (isPaidService(rec.listing)) {
     return { rule: 'servizio', reason: PAID_SERVICE_REASON };
   }
@@ -183,7 +189,7 @@ function conflictReason(rec: StoredListing): string {
  */
 export function fbAuthorOf(l: { source: string; desc?: string | null }): string | null {
   if (l.source !== 'fb-group') return null;
-  const m = (l.desc ?? '').match(/^\[[^\]]*\]\s*([^·\n\]]{3,60}?)\s+·\s+\d/);
+  const m = (l.desc ?? '').match(/^\[[^\]]*\]\s*([^·\n\]]{3,60}?)\s+·\s+(?:\d|post\b)/);
   return m ? m[1]!.trim().toLowerCase().replace(/\s+/g, ' ') : null;
 }
 

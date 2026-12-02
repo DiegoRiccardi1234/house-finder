@@ -1,4 +1,4 @@
-import type { Listing, AiScore, ListingFields, GeoPoint } from './types.js';
+import type { Listing, AiScore, ListingFields, GeoPoint, ContactType } from './types.js';
 import { dedupKey } from './state.js';
 import { writeJsonAtomic, readJsonResilient } from './atomic.js';
 import { acquireStoreLock } from './store-lock.js';
@@ -33,6 +33,15 @@ export interface StoredListing {
   alsoIn?: string[];
   /** Solo sui servizi a pagamento: la stessa casa pubblicata da altri, trovata nell'archivio. */
   sameHouse?: string[];
+  /** Il portale dice che l'annuncio non c'è più (vedi `core/gone.ts`). Sparisce se ricompare. */
+  goneAt?: string;
+  /** Ultimo controllo con esito certo, per non riaprire la stessa pagina a ogni scansione. */
+  goneCheckedAt?: string;
+  /**
+   * Chi pubblica, come lo sapeva il codice quando l'AI ha dato il voto (`null` = non si sapeva).
+   * Se poi cambia (portale letto dopo, servizio riconosciuto), il voto va rifatto.
+   */
+  scoredContact?: ContactType | null;
   /**
    * Quando l'utente (UI o agente) ha scelto lo stato a mano. Da lì le regole non toccano più
    * l'annuncio, nemmeno se lo stato scelto è «nuovo»: rimetterlo fra i nuovi è una scelta.
@@ -41,12 +50,12 @@ export interface StoredListing {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso';
   reason: string;
   at: string; // ISO
 }
 
-type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'photos' | 'notified' | 'channel' | 'city' | 'geo'>>;
+type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'photos' | 'notified' | 'channel' | 'city' | 'geo' | 'scoredContact'>>;
 
 const DEFAULT_PATH = 'state/listings.json';
 
@@ -160,6 +169,8 @@ export class ListingStore {
     if (prev?.alsoIn?.length) rec.alsoIn = prev.alsoIn;
     if (prev?.sameHouse?.length) rec.sameHouse = prev.sameHouse;
     if (prev?.manualAt) rec.manualAt = prev.manualAt;
+    if (patch.scoredContact !== undefined) rec.scoredContact = patch.scoredContact;
+    else if (prev && 'scoredContact' in prev) rec.scoredContact = prev.scoredContact;
     this.items[key] = rec;
     return rec;
   }
