@@ -59,8 +59,14 @@ export function precisionOf(row: Pick<NominatimRow, 'addresstype' | 'type' | 'cl
   return 'zone';
 }
 
-/** Versione delle voci in cache: quelle "di quartiere" scritte prima del 1.9.2 vanno rifatte. */
-const CACHE_V = 2;
+/**
+ * Versione delle voci in cache. Si rifanno: quelle "di quartiere" scritte prima del 1.9.2 e quelle
+ * vuote scritte prima del 1.9.6, quando un indirizzo fuori dall'area risultava "non trovato".
+ */
+const CACHE_V = 3;
+
+/** Quanto fuori dal riquadro dell'area si accetta un risultato della seconda ricerca, libera. */
+const OUTSIDE_BBOX_KM = 25;
 
 let cache: Record<string, CacheEntry> | null = null;
 let cacheFile = '';
@@ -117,8 +123,33 @@ async function query(params: Record<string, string>, opts: GeocodeOptions): Prom
 const keyOf = (q: string): string => q.toLowerCase().replace(/[^a-z0-9àèéìòù]+/g, ' ').trim();
 
 /**
- * Cerca un indirizzo dentro una città. `bbox` = [sud, ovest, nord, est] facoltativo: se c'è, il
- * risultato deve cadere lì dentro (evita la "via Roma" di un'altra città).
+ * Un indirizzo scritto come lo scrivono gli annunci, ridotto al primo: «Via Mazzini 32, angolo Via
+ * Accademia Albertina» → «Via Mazzini 32», «corso Trapani 26; via Passo Buole 5» → «corso Trapani 26».
+ * Così com'è, Nominatim non trova niente.
+ */
+export function firstAddress(address: string): string {
+  const first = address.split(/;|\s+\/\s+|,?\s+(?:angolo|ang\.|all'angolo con)\s+/i)[0] ?? address;
+  return first.replace(/[\s,]+$/, '').trim() || address.trim();
+}
+
+function pointOf(row: NominatimRow | undefined): GeoPoint | null {
+  if (!row) return null;
+  const lat = Number(row.lat);
+  const lng = Number(row.lon);
+  return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng, precision: precisionOf(row), source: 'geocode' } : null;
+}
+
+function nearBbox(p: GeoPoint, [s, w, n, e]: [number, number, number, number]): boolean {
+  const dLat = OUTSIDE_BBOX_KM / 111;
+  const dLng = OUTSIDE_BBOX_KM / (111 * Math.cos((((s + n) / 2) * Math.PI) / 180));
+  return p.lat >= s - dLat && p.lat <= n + dLat && p.lng >= w - dLng && p.lng <= e + dLng;
+}
+
+/**
+ * Cerca un indirizzo dentro una città. `bbox` = [sud, ovest, nord, est] facoltativo: se c'è, si
+ * cerca prima lì dentro (evita la "via Roma" di un'altra città); se lì non c'è, si cerca nella
+ * città senza riquadro e si accetta un risultato entro ~25 km. Un indirizzo fuori dall'area deve
+ * risultare fuori, non "non trovato": altrimenti la regola dell'area non lo scarta mai.
  */
 export async function geocodeAddress(
   address: string,
@@ -126,13 +157,16 @@ export async function geocodeAddress(
   bbox?: [number, number, number, number] | null,
   opts: GeocodeOptions = {},
 ): Promise<GeoPoint | null> {
-  const q = `${address}, ${cityLabel}`;
+  const q = `${firstAddress(address)}, ${cityLabel}`;
   const path = opts.cachePath ?? CACHE_PATH;
   const store = await loadCache(path);
   const k = keyOf(q);
   const hit = store[k];
-  // Una voce "di quartiere" della 1.9.0/1.9.1 può essere un civico classificato male: si rifà.
-  if (hit && !(hit.point?.precision === 'zone' && (hit.v ?? 1) < CACHE_V)) return hit.point;
+  const v = hit?.v ?? 1;
+  // Si rifanno: un "quartiere" della 1.9.0/1.9.1 (forse un civico classificato male) e un vuoto
+  // di prima della 1.9.6 (forse solo fuori dall'area).
+  const stale = hit && (hit.point ? hit.point.precision === 'zone' && v < 2 : v < 3);
+  if (hit && !stale) return hit.point;
 
   let point: GeoPoint | null = null;
   try {
@@ -142,12 +176,10 @@ export async function geocodeAddress(
       params.viewbox = `${w},${n},${e},${s}`;
       params.bounded = '1';
     }
-    const rows = await query(params, opts);
-    const row = rows[0];
-    if (row) {
-      const lat = Number(row.lat);
-      const lng = Number(row.lon);
-      if (Number.isFinite(lat) && Number.isFinite(lng)) point = { lat, lng, precision: precisionOf(row), source: 'geocode' };
+    point = pointOf((await query(params, opts))[0]);
+    if (!point && bbox) {
+      const free = pointOf((await query({ q, limit: '1' }, opts))[0]);
+      point = free && nearBbox(free, bbox) ? free : null;
     }
   } catch {
     // Servizio giù o lento: niente cache, si riprova alla prossima scansione.

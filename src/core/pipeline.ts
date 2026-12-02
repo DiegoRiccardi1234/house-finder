@@ -273,11 +273,20 @@ export async function locateListings(
   if (geocode === false) return 0;
   // L'indirizzo letto dall'AI; se manca, la via scritta nel titolo (l'AI a volte la salta).
   const addressOf = (r: StoredListing): string | null => r.fields?.indirizzo?.trim() || streetFromText(r.listing.title);
+  // Senza indirizzo e senza alcuna posizione: il quartiere, che vale come posizione approssimata
+  // (la regola dell'area scarta un quartiere solo se è lontano anche col margine).
+  const zoneQuery = (r: StoredListing): string | null => {
+    if (r.geo) return null;
+    const z = (r.fields?.zona ?? r.listing.zone ?? '').trim();
+    if (z.length < 3) return null;
+    const city = cityOf(r, profile);
+    return citySlugOf(z) && citySlugOf(z) === (city ?? citySlugOf(r.fields?.citta ?? '')) ? null : z;
+  };
   const targets = store
     .all()
     // Anche le posizioni "di quartiere", nostre o del portale: un indirizzo scritto nell'annuncio
     // può renderle precise (la cache risponde subito per quelle già rifatte, senza rete).
-    .filter((r) => (!r.geo || r.geo.precision === 'zone') && r.status !== 'dismissed' && addressOf(r))
+    .filter((r) => (!r.geo || r.geo.precision === 'zone') && r.status !== 'dismissed' && (addressOf(r) || zoneQuery(r)))
     .sort((a, b) => Number(Boolean(a.geo)) - Number(Boolean(b.geo))) // prima chi non ha nessuna posizione
     .slice(0, GEOCODE_PER_RUN);
   let found = 0;
@@ -285,7 +294,11 @@ export async function locateListings(
     const city = cityOf(rec, profile);
     const zone = city ? profile.zones.find((z) => z.city === city) : undefined;
     const bbox = zone?.area?.polygon ? bboxOf(zone.area.polygon) : zone?.riferimento ? bboxOf(around(zone.riferimento), 0) : null;
-    const point = await geocode(addressOf(rec)!, city ? labelOf(city) : (rec.fields?.citta ?? ''), bbox);
+    const cityLabel = city ? labelOf(city) : (rec.fields?.citta ?? '');
+    const address = addressOf(rec);
+    const hit = await geocode(address ?? zoneQuery(rec)!, cityLabel, bbox);
+    // Dal solo quartiere non si ricava mai più di una posizione approssimata, qualunque cosa trovi.
+    const point = hit && !address ? { ...hit, precision: 'zone' as const } : hit;
     // Mai peggiorare: un quartiere trovato da noi non sostituisce quello del portale.
     if (point && (!rec.geo || GEO_RANK[point.precision] > GEO_RANK[rec.geo.precision])) {
       rec.geo = point;

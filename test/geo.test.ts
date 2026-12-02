@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { haversineKm, insidePolygon } from '../src/core/geo.js';
-import { bboxOf, geocodeAddress, precisionOf, resetGeocoder, streetFromText } from '../src/core/geocode.js';
+import { bboxOf, firstAddress, geocodeAddress, precisionOf, resetGeocoder, streetFromText } from '../src/core/geocode.js';
 import { normConflict } from '../src/ai/score.js';
 
 test('streetFromText: titoli veri del 26/11 (Subito, Immobiliare, Idealista)', () => {
@@ -117,6 +117,43 @@ test('geocoder: una voce "di quartiere" della 1.9.0 in cache si rifà, una nuova
   const opts = { fetchFn, cachePath, delayMs: 0 };
   assert.equal((await geocodeAddress('Via Cavour 10', 'Torino', null, opts))?.precision, 'address');
   assert.equal((await geocodeAddress('Via Cavour 10', 'Torino', null, opts))?.precision, 'address');
+  assert.equal(calls, 1);
+});
+
+test('firstAddress: due indirizzi o un incrocio si riducono al primo', () => {
+  assert.equal(firstAddress('Via Giuseppe Mazzini 32, angolo Via Accademia Albertina'), 'Via Giuseppe Mazzini 32');
+  assert.equal(firstAddress('corso Trapani 26; via Passo Buole 5 bis'), 'corso Trapani 26');
+  assert.equal(firstAddress('Via Ivrea 39'), 'Via Ivrea 39');
+});
+
+test('geocoder: fuori dal riquadro si cerca nella città, ma non in un\'altra', async () => {
+  resetGeocoder();
+  const cachePath = join(tmpdir(), `geocache-out-${process.pid}-${Date.now()}.json`);
+  const urls: string[] = [];
+  const fetchFn = (async (url: string) => {
+    urls.push(url);
+    if (url.includes('bounded=1')) return new Response('[]', { status: 200 });
+    // Piazza Derna: Torino nord, fuori dall'area ma nella città. Via Roma: un'altra città.
+    const body = url.includes('Derna') ? [{ lat: '45.1026', lon: '7.7010', addresstype: 'road' }] : [{ lat: '41.9', lon: '12.5', addresstype: 'road' }];
+    return new Response(JSON.stringify(body), { status: 200 });
+  }) as unknown as typeof fetch;
+  const opts = { fetchFn, cachePath, delayMs: 0 };
+  const bbox: [number, number, number, number] = [45.005, 7.594, 45.09, 7.708];
+  assert.deepEqual(await geocodeAddress('Piazza Derna', 'Torino', bbox, opts), { lat: 45.1026, lng: 7.701, precision: 'street', source: 'geocode' });
+  assert.equal(await geocodeAddress('Via Roma 1', 'Torino', bbox, opts), null);
+  assert.equal(urls.length, 4);
+});
+
+test('geocoder: un vuoto in cache di prima della 1.9.6 si rifà', async () => {
+  resetGeocoder();
+  const cachePath = join(tmpdir(), `geocache-null-${process.pid}-${Date.now()}.json`);
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(cachePath, JSON.stringify({ 'via ivrea 39 torino': { point: null, at: 'x', v: 2 } }));
+  let calls = 0;
+  const fetchFn = (async () => { calls++; return new Response(JSON.stringify([{ lat: '45.1159', lon: '7.7056', addresstype: 'building' }]), { status: 200 }); }) as unknown as typeof fetch;
+  const opts = { fetchFn, cachePath, delayMs: 0 };
+  assert.equal((await geocodeAddress('Via Ivrea 39', 'Torino', null, opts))?.precision, 'address');
+  assert.equal((await geocodeAddress('Via Ivrea 39', 'Torino', null, opts))?.precision, 'address');
   assert.equal(calls, 1);
 });
 

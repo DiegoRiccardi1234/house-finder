@@ -250,3 +250,22 @@ test('doppioni FB: se il tenuto viene scartato da un\'altra regola, il doppione 
   assert.equal(b.status, 'new');
   assert.equal(r.restored, 1);
 });
+
+test('posizione dal quartiere quando manca l\'indirizzo: approssimata, mai la città intera', async () => {
+  const { locateListings } = await import('../src/core/pipeline.js');
+  const conVia = rec({}, { indirizzo: 'Via Ivrea 39', zona: 'Barriera di Milano' });
+  const soloZona = rec({}, { zona: 'Crocetta' });
+  const soloCitta = rec({ listing: { source: 'subito', id: '2', url: 'https://s/2', title: 'BILOCALE ARREDATO', price: 450, zone: 'Torino' } });
+  const asked: string[] = [];
+  const geocode = async (address: string) => {
+    asked.push(address);
+    return { lat: 45.06, lng: 7.66, precision: 'street' as const, source: 'geocode' as const };
+  };
+  const store = { all: () => [conVia, soloZona, soloCitta] } as unknown as ListingStore;
+  const found = await locateListings(store, profile(), () => {}, 'test', geocode);
+  assert.equal(found, 2);
+  assert.deepEqual(asked.sort(), ['Crocetta', 'Via Ivrea 39']);
+  assert.equal(conVia.geo?.precision, 'street');
+  assert.equal(soloZona.geo?.precision, 'zone');
+  assert.equal(soloCitta.geo, undefined);
+});

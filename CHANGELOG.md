@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.6] - 2026-12-02
+
+### Fixed
+
+- Listings with an address outside the drawn area showed no position and no distance, so the area
+  rule never dismissed them (a flat in Barriera di Milano was third by score). The address search
+  was bounded to the area: a street outside it came back "not found". Now, when nothing is found
+  inside the area, the search runs again in the whole city and accepts a result up to ~25 km away;
+  empty answers cached by earlier versions are retried once.
+- Addresses written as two streets ("Via Mazzini 32, angolo Via Accademia Albertina", "corso
+  Trapani 26; via Passo Buole 5") were never found: only the first one is searched now.
+- Listings with no address but a neighbourhood (Subito titles like "MONOLOCALE TORINO CROCETTA")
+  had no position at all. The neighbourhood now gives an approximate one, which the area rule
+  dismisses only when it is far outside even with the margin. A neighbourhood equal to the city
+  name gives nothing.
+
 ## [1.9.5] - 2026-12-02
 
 ### Fixed
