@@ -39,7 +39,7 @@ export interface StoredListing {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio';
   reason: string;
   at: string; // ISO
 }

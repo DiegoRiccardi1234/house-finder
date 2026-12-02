@@ -3,6 +3,7 @@ import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf } from '../config/cities.js';
 import { insidePolygon, kmOutsidePolygon, preciseEnough, ZONE_FAR_KM } from './geo.js';
+import { contactOf, isPaidService } from './contact.js';
 
 /**
  * Le regole del profilo, applicate IN CODICE.
@@ -75,6 +76,9 @@ function zonesFor(city: string | null, p: Profile): CityZones | undefined {
   return city ? p.zones.find((z) => z.city === city) : undefined;
 }
 
+export const PAID_SERVICE_REASON =
+  "servizio a pagamento: l'annuncio stesso dice che chiede una quota per darti i contatti, di case che spesso trovi gratis altrove";
+
 const tipoLabel = (n: number): string => (n === 1 ? 'monolocale' : n === 2 ? 'bilocale' : n === 3 ? 'trilocale' : `${n} locali`);
 
 /** La prima regola violata, nell'ordine in cui la spiegheresti a voce. */
@@ -84,6 +88,10 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
   if (!searches.length) return null;
   const f = rec.fields;
   const tipologia = f?.tipologia ?? null;
+
+  if (isPaidService(rec.listing)) {
+    return { rule: 'servizio', reason: PAID_SERVICE_REASON };
+  }
 
   if (tipologia && NOT_RENTAL.test(tipologia)) {
     return { rule: 'tipo', reason: `${tipologia}: non è un affitto per viverci` };
@@ -175,6 +183,12 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   const out: RulesResult = { dismissed: 0, restored: 0, ask: 0 };
   const threshold = p.askThreshold ?? DEFAULT_ASK_THRESHOLD;
   const list = [...records];
+
+  // 0. Chi pubblica: il dato del portale e il testo dell'annuncio valgono più del parere dell'AI.
+  //    Vale anche per le scelte manuali: è un'informazione, non uno stato.
+  for (const rec of list) {
+    if (rec.fields) rec.fields.contatto = contactOf(rec.listing, rec.fields.contatto);
+  }
 
   // 1. Le regole del profilo, record per record.
   const decided = new Map<StoredListing, { v: Violation | null; ask: { reason: string } | null }>();

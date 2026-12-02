@@ -19,6 +19,8 @@ export interface SubitoItem {
   features?: Record<string, { values?: SubitoFeatureValue[] }>;
   geo?: { town?: { value?: string }; city?: { value?: string }; map?: { latitude?: string; longitude?: string; zoom?: string } };
   images?: Array<{ cdnBaseUrl?: string }>;
+  /** Visto dal vivo il 02/12: `company` true per agenzie e servizi, `shopName` il nome del negozio. */
+  advertiser?: { company?: boolean; name?: string; shopName?: string };
 }
 
 function featureValue(it: SubitoItem, uri: string): SubitoFeatureValue | undefined {
@@ -82,6 +84,9 @@ export function mapItem(it: SubitoItem): Listing | null {
     thumb: subitoThumb(it),
     desc: buildDesc(it),
     geo: subitoGeo(it),
+    advertiser: typeof it.advertiser?.company === 'boolean'
+      ? { company: it.advertiser.company, name: it.advertiser.shopName?.trim() || it.advertiser.name?.trim() || null }
+      : null,
   };
 }
 

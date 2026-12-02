@@ -33,6 +33,8 @@ export interface Listing {
   desc?: string | null; // testo libero (es. post Facebook) — dato in pasto al giudizio AI
   /** Posizione dichiarata dal portale stesso, se c'è (Immobiliare sempre, Subito a volte). */
   geo?: GeoPoint | null;
+  /** Chi pubblica, dichiarato dal portale (Subito): più affidabile del parere dell'AI. */
+  advertiser?: { company: boolean; name: string | null } | null;
 }
 
 /**
@@ -81,7 +83,8 @@ export interface AiScore {
 }
 
 export type Furnished = 'sì' | 'parziale' | 'no';
-export type ContactType = 'privato' | 'agenzia';
+/** `servizio` = inserzionista che fa pagare una quota per i contatti (vedi `core/contact.ts`). */
+export type ContactType = 'privato' | 'agenzia' | 'servizio';
 
 /**
  * Campi normalizzati estratti dall'AI dalla descrizione: schema UNICO cross-portale.

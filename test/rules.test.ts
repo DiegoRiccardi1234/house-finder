@@ -269,3 +269,17 @@ test('posizione dal quartiere quando manca l\'indirizzo: approssimata, mai la ci
   assert.equal(soloZona.geo?.precision, 'zone');
   assert.equal(soloCitta.geo, undefined);
 });
+
+test('servizio a pagamento: scartato col motivo, contatto corretto anche sui preferiti', () => {
+  const desc = "Finalmente casa non è un'agenzia immobiliare e non svolge attività di mediazione. Un'unica quota per usufruire del servizio";
+  const nuovo = rec({ listing: { source: 'subito', id: '9', url: 'https://s/9', title: 'VIA GORIZIA BILOCALE', price: 450, desc } }, { contatto: 'privato' });
+  const preferito = rec({ status: 'favorite', manualAt: NOW, listing: { source: 'subito', id: '8', url: 'https://s/8', title: 'VIA GORIZIA ATTICO', price: 470, desc } }, { contatto: 'privato' });
+  const r = applyRules([nuovo, preferito], profile(), NOW);
+  assert.equal(nuovo.status, 'dismissed');
+  assert.equal(nuovo.auto?.rule, 'servizio');
+  assert.match(nuovo.auto!.reason, /quota/);
+  assert.equal(preferito.status, 'favorite');
+  assert.equal(preferito.fields?.contatto, 'servizio');
+  assert.equal(nuovo.fields?.contatto, 'servizio');
+  assert.equal(r.dismissed, 1);
+});

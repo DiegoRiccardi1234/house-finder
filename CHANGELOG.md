@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.7] - 2026-12-02
+
+### Fixed
+
+- Subito listings from agencies were labelled "Privato". The contact type was the AI's guess from
+  the text, and two advertisers (INQUILINO DIRETTO, Finalmente Casa) write "not a real-estate
+  agency" and tick "No agenzie". Subito declares who publishes: it is now read from the page and
+  wins over the AI, and the card shows the advertiser's name.
+- Listings from paid "information services" (they say so themselves: "un'unica quota per usufruire
+  del servizio", for owners' listings "available for free on other portals") were at the top of the
+  ranking. They are now recognised from their text, labelled "Servizio a pagamento" and dismissed
+  automatically with the reason written on the card. Your own choices are kept, only labelled.
+
 ## [1.9.6] - 2026-12-02
 
 ### Fixed

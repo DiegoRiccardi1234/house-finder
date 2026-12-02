@@ -7,7 +7,7 @@ import { Kicker } from '../ui/Kicker';
 import { cx } from '../ui/cx';
 import { safeHref } from '../api';
 
-function FieldChips({ f }: { f: ListingFields }) {
+function FieldChips({ f, by }: { f: ListingFields; by?: string | null }) {
   return (
     <div className="flex flex-wrap gap-1">
       {f.arredato && (
@@ -20,8 +20,9 @@ function FieldChips({ f }: { f: ListingFields }) {
       {f.ascensore != null && <Badge>{f.ascensore ? 'Ascensore' : 'No ascensore'}</Badge>}
       {f.tipo_contratto && <Badge>{f.tipo_contratto}</Badge>}
       {f.contatto && (
-        <Badge tone={f.contatto === 'privato' ? 'ok' : 'neutral'}>
-          {f.contatto === 'privato' ? 'Privato' : 'Agenzia'}
+        <Badge tone={f.contatto === 'privato' ? 'ok' : f.contatto === 'servizio' ? 'danger' : 'neutral'}>
+          {f.contatto === 'privato' ? 'Privato' : f.contatto === 'servizio' ? 'Servizio a pagamento' : 'Agenzia'}
+          {f.contatto !== 'privato' && by ? ` · ${by}` : ''}
         </Badge>
       )}
       {f.vincoli_inquilino.slice(0, 3).map((v, i) => (
@@ -218,7 +219,7 @@ export function ListingCard({
         )}
         {rec.askOwner && rec.status !== 'dismissed' && <AskOwner rec={rec} tenant={tenant} />}
 
-        {rec.fields && <FieldChips f={rec.fields} />}
+        {rec.fields && <FieldChips f={rec.fields} by={l.advertiser?.name} />}
 
         {rec.ai && (
           <>

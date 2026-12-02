@@ -110,7 +110,7 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
     else if (status && r.status !== status) return false;
     if (minScore > 0 && (r.ai == null || r.ai.score < minScore)) return false;
     if (arredato && r.fields?.arredato !== arredato) return false;
-    if (soloPrivati && r.fields?.contatto === 'agenzia') return false;
+    if (soloPrivati && (r.fields?.contatto === 'agenzia' || r.fields?.contatto === 'servizio')) return false;
     if (city) {
       const hay = `${r.city ?? ''} ${r.listing.zone ?? ''} ${r.listing.title} ${r.listing.url}`.toLowerCase();
       if (!hay.includes(city)) return false;

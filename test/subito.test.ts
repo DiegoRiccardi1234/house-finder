@@ -52,3 +52,11 @@ test('subito: lista vuota esplicita valida, schema mancante o illeggibile è un 
   assert.throws(() => parseNextData({ props: { pageProps: {} } }), /originalList assente/);
   assert.throws(() => parseNextData(data([{ subject: 'schema nuovo' }])), /nessun annuncio riconosciuto/);
 });
+
+test('subito mapItem: chi pubblica, dal dato del portale (visto dal vivo il 02/12)', () => {
+  const agenzia = mapItem(item({ advertiser: { company: true, name: '', shopName: 'TECNOCASA - STUDIO SAN SALVARIO  SRL' } }))!;
+  assert.deepEqual(agenzia.advertiser, { company: true, name: 'TECNOCASA - STUDIO SAN SALVARIO  SRL' });
+  const privato = mapItem(item({ advertiser: { company: false, name: '' } }))!;
+  assert.deepEqual(privato.advertiser, { company: false, name: null });
+  assert.equal(mapItem(item())!.advertiser, null);
+});

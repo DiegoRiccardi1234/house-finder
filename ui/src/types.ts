@@ -15,6 +15,8 @@ export interface Listing {
   zone?: string | null;
   thumb?: string | null;
   desc?: string | null;
+  /** Chi pubblica, dichiarato dal portale (Subito). */
+  advertiser?: { company: boolean; name: string | null } | null;
 }
 
 export interface AiScore {
@@ -26,7 +28,7 @@ export interface AiScore {
 }
 
 export type Furnished = 'sì' | 'parziale' | 'no';
-export type ContactType = 'privato' | 'agenzia';
+export type ContactType = 'privato' | 'agenzia' | 'servizio';
 
 export interface ListingFields {
   citta: string | null;
@@ -61,7 +63,7 @@ export interface GeoPoint {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio';
   reason: string;
   at: string;
 }
