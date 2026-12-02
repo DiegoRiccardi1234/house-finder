@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Turning on Marketplace saved an address without a city, so Facebook followed the account's
+  location (Trieste, Udine, Genova). For Torino it now searches /marketplace/turin/ ("torino" is not
+  a valid Facebook city name); other cities keep the generic address until checked.
+
 ## [1.9.8] - 2026-12-02
 
 ### Fixed

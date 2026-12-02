@@ -29,10 +29,19 @@ interface Market {
 }
 type FbFile = { groups?: Group[]; market?: Market[] } & Record<string, unknown>;
 
-const MARKETPLACE: Market = {
-  name: 'Marketplace · affitti',
-  url: 'https://www.facebook.com/marketplace/category/propertyrentals?sortBy=creation_time_descend&exact=false',
-};
+/**
+ * Il nome che Facebook usa nell'indirizzo del Marketplace, per le città provate a mano. Senza città
+ * il Marketplace segue la posizione dell'account: il 02/12 portava 47 annunci su 66 fra Trieste,
+ * Udine e Genova. «torino» non esiste (rimanda alla categoria generica), «turin» sì.
+ */
+const FB_CITY: Record<string, string> = { torino: 'turin' };
+
+export function marketplaceFor(city: string | null | undefined): Market {
+  const slug = city ? FB_CITY[city] : undefined;
+  return slug
+    ? { name: `Marketplace · affitti · ${slug === 'turin' ? 'Torino' : slug}`, url: `https://www.facebook.com/marketplace/${slug}/propertyrentals?sortBy=creation_time_descend&exact=false` }
+    : { name: 'Marketplace · affitti', url: 'https://www.facebook.com/marketplace/category/propertyrentals?sortBy=creation_time_descend&exact=false' };
+}
 
 /** Un gruppo che nel nome dice "solo studenti" non serve a chi lavora (e viceversa per "lavoratori"). */
 export function groupMismatch(name: string, tenant?: Tenant | null): string | null {
@@ -57,6 +66,7 @@ function nameFromUrl(url: string): string {
 export function FacebookGroups() {
   const [file, setFile] = useState<FbFile | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
+  const [searchCity, setSearchCity] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [errore, setErrore] = useState('');
@@ -68,7 +78,13 @@ export function FacebookGroups() {
       .getFacebook()
       .then((d) => setFile((d ?? {}) as FbFile))
       .catch((e: Error) => setErrore(e.message));
-    api.getProfile().then((s) => setTenant(s.profile.tenant ?? null)).catch(() => setTenant(null));
+    api
+      .getProfile()
+      .then((s) => {
+        setTenant(s.profile.tenant ?? null);
+        setSearchCity(s.profile.searches?.[0]?.city ?? null);
+      })
+      .catch(() => setTenant(null));
   }, []);
 
   useEffect(carica, [carica]);
@@ -187,7 +203,7 @@ export function FacebookGroups() {
             type="checkbox"
             className="mt-0.5 accent-[var(--accent)]"
             checked={market.length > 0}
-            onChange={(e) => update({ market: e.target.checked ? [MARKETPLACE] : [] })}
+            onChange={(e) => update({ market: e.target.checked ? [marketplaceFor(searchCity ?? fallback)] : [] })}
           />
           <span>
             Cerca anche nel Marketplace di Facebook
