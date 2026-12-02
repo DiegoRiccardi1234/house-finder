@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.5] - 2026-12-02
+
+### Fixed
+
+- Photo descriptions used only the first vision model of the chain: when it was rate-limited
+  (429, common on free tiers) every photo of the scan stayed without a description, silently. Now
+  a failing model is penalised and skipped for the rest of the run, and the next ones are tried
+  (up to three, as for the other AI tasks).
+- The same Facebook author reposting the same flat with different words (four posts in three
+  days is common in groups) showed up as separate listings. A new rule keeps one per author +
+  type + area, preferring your own choice, then the post with a price, then the best score; the
+  others are dismissed with the reason written on them and linked from the kept card. Different
+  prices (over 10%) stay separate listings, and manual choices are never touched.
+
 ## [1.9.4] - 2026-11-27
 
 ### Security

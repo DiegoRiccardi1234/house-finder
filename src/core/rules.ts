@@ -136,14 +136,49 @@ function conflictReason(rec: StoredListing): string {
 }
 
 /**
+ * Autore di un post di gruppo FB: il testo fra il prefisso `[gruppo · città]` e il «· 2 g» del
+ * tempo (che a volte è attaccato al testo: «· 1 gAffitto»). Marketplace non lo scrive.
+ */
+export function fbAuthorOf(l: { source: string; desc?: string | null }): string | null {
+  if (l.source !== 'fb-group') return null;
+  const m = (l.desc ?? '').match(/^\[[^\]]*\]\s*([^·\n\]]{3,60}?)\s+·\s+\d/);
+  return m ? m[1]!.trim().toLowerCase().replace(/\s+/g, ' ') : null;
+}
+
+const normWord = (s: string | null | undefined): string | null =>
+  s?.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ')
+    .replace(/^(la|il|lo|l|zona|quartiere|borgo) /, '').trim() || null;
+
+/**
+ * Lo stesso autore che ripubblica la stessa casa con parole diverse (succede nei gruppi: quattro
+ * post in tre giorni, testi tutti diversi). La firma testuale di `mergeRepostedFb` non li vede,
+ * quindi si riconoscono dopo l'AI: stesso autore + stessa tipologia + stessa zona.
+ */
+function repostKey(rec: StoredListing): string | null {
+  const author = fbAuthorOf(rec.listing);
+  const tipo = normWord(rec.fields?.tipologia);
+  const zona = normWord(rec.fields?.zona);
+  return author && tipo && zona ? `${author}|${tipo}|${zona}` : null;
+}
+
+const priceOf = (rec: StoredListing): number | null => rec.fields?.prezzo ?? rec.listing.price ?? null;
+/** Prezzi diversi oltre il 10% = case diverse dello stesso autore (un'agenzia, un proprietario con due alloggi). */
+const samePrice = (a: number | null, b: number | null) => a == null || b == null || Math.abs(a - b) <= 0.1 * Math.max(a, b);
+
+const REPOST_REASON = 'doppione: lo stesso autore ha ripubblicato questa casa, resta il post con più dettagli';
+
+/**
  * Applica le regole a tutto l'archivio. Pura sul profilo, muta i record: va chiamata dentro
  * `store.mutateAndSave` (o prima di un save della pipeline).
  */
 export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso: string): RulesResult {
   const out: RulesResult = { dismissed: 0, restored: 0, ask: 0 };
   const threshold = p.askThreshold ?? DEFAULT_ASK_THRESHOLD;
+  const list = [...records];
 
-  for (const rec of records) {
+  // 1. Le regole del profilo, record per record.
+  const decided = new Map<StoredListing, { v: Violation | null; ask: { reason: string } | null }>();
+  for (const rec of list) {
     // Uno stato scelto a mano (anche «nuovo», cioè riattivato) non si tocca mai.
     const managed = !rec.manualAt && (rec.status === 'new' || (rec.status === 'dismissed' && rec.auto != null));
     if (!managed) continue;
@@ -157,7 +192,40 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       if ((rec.ai?.score ?? 0) >= threshold) ask = { reason };
       else v = { rule: 'inquilino', reason };
     }
+    decided.set(rec, { v, ask });
+  }
 
+  // 2. Doppioni fra gli annunci che restano visibili: uno solo per autore + tipologia + zona.
+  const groups = new Map<string, StoredListing[]>();
+  for (const rec of list) {
+    const d = decided.get(rec);
+    const visible = d ? !d.v : rec.status !== 'dismissed';
+    const key = visible ? repostKey(rec) : null;
+    if (key) groups.set(key, [...(groups.get(key) ?? []), rec]);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // Tiene: una scelta dell'utente, poi chi ha il prezzo, poi il voto più alto, poi il più vecchio.
+    group.sort((a, b) =>
+      Number(decided.has(a)) - Number(decided.has(b)) // scelta manuale (non gestita) prima
+      || Number(priceOf(b) != null) - Number(priceOf(a) != null)
+      || (b.ai?.score ?? 0) - (a.ai?.score ?? 0)
+      || a.firstSeen.localeCompare(b.firstSeen)
+      || a.key.localeCompare(b.key));
+    const [owner, ...rest] = group;
+    for (const rec of rest) {
+      const d = decided.get(rec);
+      if (!d || !samePrice(priceOf(owner!), priceOf(rec))) continue;
+      d.v = { rule: 'doppione', reason: REPOST_REASON };
+      d.ask = null;
+      if (rec.listing.url !== owner!.listing.url) {
+        owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), rec.listing.url])).slice(0, 10);
+      }
+    }
+  }
+
+  // 3. Applica.
+  for (const [rec, { v, ask }] of decided) {
     if (v) {
       if (rec.status === 'new') out.dismissed++;
       rec.status = 'dismissed';

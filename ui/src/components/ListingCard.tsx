@@ -242,10 +242,10 @@ export function ListingCard({
 
         {rec.alsoIn && rec.alsoIn.length > 0 && (
           <p className="text-xs text-faint">
-            Pubblicato anche in{' '}
+            Pubblicato anche:{' '}
             {rec.alsoIn.map((u, i) => (
               <a key={u} href={safeHref(u)} target="_blank" rel="noreferrer" className="underline hover:text-accent">
-                {i === 0 ? '' : ', '}altro gruppo {i + 1}
+                {i === 0 ? '' : ', '}post {i + 2}
               </a>
             ))}
           </p>

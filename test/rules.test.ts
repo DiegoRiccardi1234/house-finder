@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyRules, checkRules, isRoomOffer } from '../src/core/rules.js';
+import { applyRules, checkRules, fbAuthorOf, isRoomOffer } from '../src/core/rules.js';
 import { ListingStore, type StoredListing } from '../src/core/store.js';
 import type { ListingFields } from '../src/core/types.js';
 import type { Profile } from '../src/config/profile.js';
@@ -185,4 +185,68 @@ test('store: i campi nuovi sopravvivono alla scansione successiva, setStatus tog
   assert.equal(s.setStatus(again.key, 'new'), true);
   assert.equal(s.get(again.key)?.auto, undefined);
   assert.deepEqual(s.get(again.key)?.askOwner, { reason: 'solo studenti' });
+});
+
+// --- Doppioni FB: lo stesso autore ripubblica la stessa casa con parole diverse ---
+
+const post = (id: string, author: string, text: string, f: Partial<ListingFields>, over: Partial<StoredListing> = {}) =>
+  rec({
+    key: `fb-group:${id}`,
+    listing: { source: 'fb-group', id, url: `https://fb/groups/g/posts/${id}/`, title: text, price: null,
+      desc: `[Affitto da PRIVATO - TORINO · torino] ${author} · 2 g ${text}` },
+    ...over,
+  }, { zona: 'Crocetta', tipologia: 'bilocale', ...f });
+
+test('fbAuthorOf: autore tra il prefisso del gruppo e il tempo, anche senza spazio dopo', () => {
+  assert.equal(fbAuthorOf({ source: 'fb-group', desc: '[G · torino] Percy Franco · 1 gAffitto un bilocale' }), 'percy franco');
+  assert.equal(fbAuthorOf({ source: 'fb-group', desc: '[G · torino] Salvo Emanuele · 34 min Posso proporre' }), 'salvo emanuele');
+  assert.equal(fbAuthorOf({ source: 'fb-marketplace', desc: '450 € Alloggio in Crocetta' }), null);
+  assert.equal(fbAuthorOf({ source: 'fb-group', desc: 'testo senza prefisso' }), null);
+});
+
+test('doppioni FB: stesso autore, stessa casa → resta il post col prezzo, gli altri scartati con link', () => {
+  const a = post('1', 'Percy Franco', 'Appartamento zone la crocetta bilocale piano terra', {}, { ai: { score: 42, verdict: '', pros: [], cons: [], worthVisit: false } });
+  const b = post('2', 'Percy Franco', 'Bilocale zone la crocetta piano terra prezzo 650', { prezzo: 650, zona: 'La Crocetta' });
+  const c = post('3', 'Percy Franco', 'Buongiorno affitto a Torino la crocetta un bilocale', {});
+  const r = applyRules([a, b, c], profile(), NOW);
+  assert.equal(b.status, 'new', 'tenuto quello col prezzo');
+  assert.equal(a.status, 'dismissed');
+  assert.equal(a.auto?.rule, 'doppione');
+  assert.equal(c.auto?.rule, 'doppione');
+  assert.deepEqual(new Set(b.alsoIn), new Set([a.listing.url, c.listing.url]));
+  assert.equal(r.dismissed, 2);
+  // Seconda passata: stabile, niente rimbalzi nei conteggi.
+  assert.deepEqual(applyRules([a, b, c], profile(), NOW), { dismissed: 0, restored: 0, ask: 0 });
+  assert.equal(b.alsoIn?.length, 2);
+});
+
+test('doppioni FB: prezzi diversi, autori diversi o zona ignota → annunci distinti', () => {
+  const a = post('1', 'Percy Franco', 'Bilocale crocetta 650', { prezzo: 650 });
+  const b = post('2', 'Percy Franco', 'Bilocale crocetta 480', { prezzo: 480 });
+  const c = post('3', 'Altra Persona', 'Bilocale crocetta', {});
+  const d = post('4', 'Percy Franco', 'Bilocale', { zona: null });
+  applyRules([a, b, c, d], profile(), NOW);
+  for (const x of [a, b, c, d]) assert.equal(x.status, 'new', x.key);
+});
+
+test('doppioni FB: mai sopra l\'utente, e il preferito resta il tenuto', () => {
+  const fav = post('1', 'Percy Franco', 'Bilocale crocetta', {}, { status: 'favorite', manualAt: NOW });
+  const dup = post('2', 'Percy Franco', 'Bilocale crocetta prezzo 650', { prezzo: 650 });
+  const riattivato = post('3', 'Percy Franco', 'Bilocale la crocetta', {}, { manualAt: NOW });
+  applyRules([fav, dup, riattivato], profile(), NOW);
+  assert.equal(fav.status, 'favorite');
+  assert.equal(dup.auto?.rule, 'doppione', 'si fonde nel preferito anche se ha più dettagli');
+  assert.equal(riattivato.status, 'new', 'scelta manuale: non si tocca');
+});
+
+test('doppioni FB: se il tenuto viene scartato da un\'altra regola, il doppione torna fra i nuovi', () => {
+  const a = post('1', 'Percy Franco', 'Bilocale crocetta 650', { prezzo: 650 });
+  const b = post('2', 'Percy Franco', 'Bilocale crocetta', {});
+  applyRules([a, b], profile(), NOW);
+  assert.equal(b.auto?.rule, 'doppione');
+  a.status = 'dismissed';
+  a.manualAt = NOW;
+  const r = applyRules([a, b], profile(), NOW);
+  assert.equal(b.status, 'new');
+  assert.equal(r.restored, 1);
 });
