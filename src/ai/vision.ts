@@ -7,6 +7,7 @@ import { getProvider } from './providers/registry.js';
 import { refKey, type ChatRequest, type ModelRef } from './providers/types.js';
 import { recordPenalty } from './endpoint-health.js';
 import { classifyFailure } from './providers/errors.js';
+import { RuntimeError } from './runtime.js';
 
 /**
  * Stadio Vision: descrive la foto di anteprima di un annuncio con un modello vision.
@@ -29,6 +30,8 @@ export function visionConfigured(): boolean {
 const PROMPT =
   'Sei un assistente immobiliare. Descrivi in UNA frase concisa (max 25 parole), in italiano, cosa mostra ' +
   'questa foto di un annuncio in affitto: stato/ristrutturazione, luminosità, arredamento, qualità percepita. ' +
+  'Se non è una foto reale dell’immobile (disegno, schizzo, render, immagine generata, planimetria, logo o testo), ' +
+  'inizia con «NON È UNA FOTO REALE:» e di’ cos’è, senza giudicare stato o qualità. ' +
   'Solo la descrizione, niente preamboli.';
 
 const MAX_MODELS = 3; // come taskChat: oltre, di solito il problema non è il modello
@@ -54,18 +57,29 @@ function requestFor(url: string, model: string): ChatRequest {
  * condiviso fra le foto): prima il primo modello in 429 lasciava senza descrizione tutte le foto.
  * Un errore che non è del modello (foto illeggibile, 5xx) passa al modello dopo ma non lo esclude.
  */
+const ROUTE = 'connessione del task';
+
 async function describeOne(
   url: string,
   chain: ModelRef[],
   excluded: Set<string>,
   errors: Map<string, number> = new Map(),
+  route = false,
 ): Promise<string | null> {
-  if (!chain.length) {
+  // Prima la connessione scelta per le foto (es. Claude in abbonamento). Se fallisce, per il resto
+  // della run si passa ai modelli dei provider configurati: una foto senza descrizione abbassa il
+  // voto meno di quanto costi riprovare 30 volte una connessione giù (login scaduto, limite d'uso).
+  if (route && !excluded.has(ROUTE)) {
     try {
-      const reply = await taskChat('vision', requestFor(url, ''));
-      return reply.text.trim() || null;
-    } catch {
-      return null; // rotta esplicita: il ripiego lo decide la connessione
+      const text = (await taskChat('vision', requestFor(url, ''))).text.trim();
+      if (text) return text;
+      excluded.add(ROUTE);
+    } catch (error) {
+      const what = `${ROUTE}: ${String((error as Error)?.message ?? error).slice(0, 60)}`;
+      errors.set(what, (errors.get(what) ?? 0) + 1);
+      // Formato che la connessione non legge (es. AVIF): colpa della foto, non della connessione.
+      // Il 03/12 una sola foto AVIF spegneva Claude per tutte le foto dopo.
+      if (!(error instanceof RuntimeError && error.code === 'unsupported_capability')) excluded.add(ROUTE);
     }
   }
   for (const ref of chain) {
@@ -124,14 +138,15 @@ export async function describePhotos(
   if (!withPhoto.length) return out;
 
   const explicit = hasExplicitRoute('vision');
-  const chain = explicit ? [] : (await buildChainForTask('vision')).slice(0, MAX_MODELS);
+  // La catena dei provider configurati serve anche con una connessione scelta: è il ripiego.
+  const chain = await buildChainForTask('vision').then((c) => c.slice(0, MAX_MODELS)).catch(() => [] as ModelRef[]);
   if (!chain.length && !explicit) {
     log('[vision] nessun modello vision disponibile sui provider configurati — salto');
     return out;
   }
-  const ref = chain[0];
-  log(`[vision] descrivo ${withPhoto.length} foto — ${ref ? `modello ${ref.provider}/${ref.model}` : 'connessione del task'}`
-    + (chain.length > 1 ? ` (ripiego: ${chain.slice(1).map((r) => `${r.provider}/${r.model}`).join(', ')})` : ''));
+  const first = explicit ? ROUTE : `modello ${chain[0].provider}/${chain[0].model}`;
+  const backups = (explicit ? chain : chain.slice(1)).map((r) => `${r.provider}/${r.model}`);
+  log(`[vision] descrivo ${withPhoto.length} foto — ${first}` + (backups.length ? ` (ripiego: ${backups.join(', ')})` : ''));
   const excluded = new Set<string>();
   const errors = new Map<string, number>();
   for (let i = 0; i < withPhoto.length; i += CONCURRENCY) {
@@ -139,7 +154,7 @@ export async function describePhotos(
     const results = await Promise.all(
       chunk.map(async (l) => {
         const src = await imageSourceFor(l, cached);
-        const d = src ? await describeOne(src, chain, excluded, errors) : null;
+        const d = src ? await describeOne(src, chain, excluded, errors, explicit) : null;
         return { key: dedupKey(l), d };
       }),
     );
@@ -149,7 +164,7 @@ export async function describePhotos(
   if (errors.size) {
     log(`[vision] errori: ${[...errors].map(([what, n]) => `${what} ×${n}`).join(' · ')}`);
   }
-  if (chain.length && excluded.size === chain.length) {
+  if (excluded.size === chain.length + (explicit ? 1 : 0)) {
     log('[vision] tutti i modelli vision hanno fallito (limite o errore): foto senza descrizione in questa run');
   }
   return out;

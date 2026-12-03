@@ -84,3 +84,18 @@ test('Claude opzionale: auth e completamento sintetici, nessun account reale', a
   await assert.rejects(runtimeChat(claude, { ...request, messages: [{ role: 'user', content: [{ type: 'image', url: 'data:image/png;base64,aA==' }] }] }, options()),
     (e: unknown) => e instanceof RuntimeError && e.code === 'unsupported_capability');
 });
+test('Claude con le foto: blocchi immagine via stream-json, URL https scaricato, tipo non immagine rifiutato', async () => {
+  const claude: AiConnection = { ...connection, kind: 'claude', vision: true };
+  const photo = (url: string) => ({ ...request, messages: [{ role: 'user' as const, content: [
+    { type: 'text' as const, text: 'Descrivi la foto' }, { type: 'image' as const, url }] }] });
+  const reply = await runtimeChat(claude, photo('data:image/jpeg;base64,aGVsbG8='), options());
+  assert.equal(reply.text, 'foto image/jpeg · user: Descrivi la foto');
+  const oldFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => new Response(Buffer.from('webp-bytes'), { headers: { 'content-type': 'image/webp' } })) as typeof fetch;
+    assert.equal((await runtimeChat(claude, photo('https://example.invalid/a.webp'), options())).text, 'foto image/webp · user: Descrivi la foto');
+    globalThis.fetch = (async () => new Response('<html>', { headers: { 'content-type': 'text/html' } })) as typeof fetch;
+    await assert.rejects(runtimeChat(claude, photo('https://example.invalid/a.jpg'), options()),
+      (e: unknown) => e instanceof RuntimeError && e.code === 'unsupported_capability');
+  } finally { globalThis.fetch = oldFetch; }
+});

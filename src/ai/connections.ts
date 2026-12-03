@@ -25,7 +25,6 @@ export const ConnectionSchema = z.object({
   enabled: z.boolean().default(true),
 }).strict().superRefine((c, ctx) => {
   if (c.kind === 'api' && !c.provider && !c.baseUrl) ctx.addIssue({ code: 'custom', message: 'Specificare provider o endpoint' });
-  if (c.kind === 'claude' && c.vision) ctx.addIssue({ code: 'custom', message: 'Le foto non sono supportate dal runtime Claude Code' });
 });
 export type AiConnection = z.infer<typeof ConnectionSchema>;
 export const RouteSchema = z.object({ connectionId: Id, fallbackIds: z.array(Id).max(10).default([]) }).strict();

@@ -218,7 +218,7 @@ export function ConnectionsPanel({ onChanged }: { onChanged?: () => void }) {
               </fieldset>
               <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
                 <label className="flex items-center gap-2"><input type="checkbox" checked={row.enabled} onChange={(e) => update(row.id, { enabled: e.target.checked })} /> Accesa</label>
-                <label className="flex items-center gap-2"><input type="checkbox" checked={row.vision} disabled={row.kind === 'claude'} onChange={(e) => update(row.id, { vision: e.target.checked })} /> Legge le foto</label>
+                <label className="flex items-center gap-2"><input type="checkbox" checked={row.vision} onChange={(e) => update(row.id, { vision: e.target.checked })} /> Legge le foto</label>
                 <Button size="sm" variant="secondary" disabled={busy || dirty || !row.enabled} title={dirty ? 'Salva prima di provare.' : 'Una domanda di prova: usa un po\' di quota.'} onClick={() => act(async () => { const d = await agentJson<{ ok: boolean; text?: string; detail?: string }>(`/api/ai/connections/${row.id}/test`, 'POST', {}); setTest((t) => ({ ...t, [row.id]: d.ok ? `Prova riuscita: ${d.text ?? 'risposta valida'}` : d.detail ?? 'Prova non riuscita' })); })}>
                   Prova con una domanda
                 </Button>

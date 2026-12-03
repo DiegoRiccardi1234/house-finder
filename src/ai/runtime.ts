@@ -244,6 +244,23 @@ function parts(req: ChatRequest): { system: string; prompt: string; images: stri
   }
   return { system: system.join('\n'), prompt: text.join('\n\n'), images };
 }
+/**
+ * Un'immagine nel formato dei messaggi Claude. Le foto della pipeline arrivano già come data URI
+ * (miniature locali); un URL https (Immobiliare, Idealista) si scarica qui, con tetto di tempo e
+ * peso, perché il CLI vuole i byte.
+ */
+const CLAUDE_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+export async function claudeImage(url: string, signal: AbortSignal, fetcher: typeof fetch = fetch) {
+  const inline = /^data:(image\/(?:png|jpeg|webp|gif));base64,(.+)$/i.exec(url);
+  if (inline) return { type: 'image', source: { type: 'base64', media_type: inline[1].toLowerCase(), data: inline[2] } };
+  const res = await fetcher(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) }).catch(() => null);
+  if (signal.aborted) throw new RuntimeError('cancelled');
+  const type = res?.headers.get('content-type')?.split(';')[0].trim().toLowerCase() ?? '';
+  if (!res?.ok || !CLAUDE_IMAGE_TYPES.includes(type)) throw new RuntimeError('unsupported_capability');
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (!bytes.length || bytes.length > 5 * 1024 * 1024) throw new RuntimeError('unsupported_capability');
+  return { type: 'image', source: { type: 'base64', media_type: type, data: bytes.toString('base64') } };
+}
 async function codexSession<T>(signal: AbortSignal, options: RuntimeOptions, run: (session: Session, cwd: string) => Promise<T>): Promise<T> {
   const file = options.command?.file ?? findRuntimeCli('codex');
   if (!file) throw new RuntimeError('not_installed');
@@ -274,7 +291,7 @@ export async function runtimeChat(connection: AiConnection, request: RuntimeRequ
   const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(options.timeoutMs ?? 300_000), ...(request.signal ? [request.signal] : [])]);
   try { return await serial(connection.id, signal, async () => {
     const { system, prompt, images } = parts(request);
-    if (images.length && (!connection.vision || connection.kind === 'claude')) throw new RuntimeError('unsupported_capability');
+    if (images.length && !connection.vision) throw new RuntimeError('unsupported_capability');
     const wantsJson = Boolean(request.json || request.outputSchema);
     const instructions = `${system}\nUse no tools. Return only the requested answer.${wantsJson ? '\nReturn an object {"json":"..."}; json must contain the requested JSON encoded as a string.' : ''}${request.outputSchema ? `\nThe JSON inside that string must conform to: ${JSON.stringify(request.outputSchema)}` : ''}`;
     let text: string;
@@ -321,6 +338,15 @@ export async function runtimeChat(connection: AiConnection, request: RuntimeRequ
         const session = new Session(file, args, cwd, signal, true);
         try { session.child.stdin.end(input); return await session.event() as any; } finally { await session.close(); }
       };
+      // Con le foto: `-p` da solo legge testo, ma con `--input-format stream-json` accetta un messaggio
+      // con blocchi immagine (provato il 03/12 su Claude Code 2.1). L'uscita arriva a righe: conta `result`.
+      const streamed = async (args: string[], message: unknown) => {
+        const session = new Session(file, args, cwd, signal);
+        try {
+          session.child.stdin.end(JSON.stringify(message) + '\n');
+          while (true) { const event = await session.event() as any; if (event?.type === 'result') return event; }
+        } finally { await session.close(); }
+      };
       try {
         const auth = await once([...base, 'auth', 'status', '--json']);
         if (!auth.loggedIn) throw new RuntimeError('not_authenticated');
@@ -334,8 +360,12 @@ export async function runtimeChat(connection: AiConnection, request: RuntimeRequ
           await writeFile(promptFile, instructions, 'utf8');
           systemArgs = ['--system-prompt-file', promptFile];
         }
-        const result = await once([...base, '-p', '--output-format', 'json', '--no-session-persistence', ...systemArgs,
-          ...(connection.model ? ['--model', connection.model] : []), ...(wantsJson ? ['--json-schema', JSON.stringify(ENVELOPE)] : [])], prompt);
+        const common = ['--no-session-persistence', ...systemArgs,
+          ...(connection.model ? ['--model', connection.model] : []), ...(wantsJson ? ['--json-schema', JSON.stringify(ENVELOPE)] : [])];
+        const result = images.length
+          ? await streamed([...base, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', ...common],
+            { type: 'user', message: { role: 'user', content: [...await Promise.all(images.map((url) => claudeImage(url, signal))), { type: 'text', text: prompt }] } })
+          : await once([...base, '-p', '--output-format', 'json', ...common], prompt);
         if (/max_tokens|max_output_tokens|length/.test(result.stop_reason ?? '') || /error_max_turns|error_max_budget|error_max_structured/.test(result.subtype ?? '')) throw new RuntimeError('truncated');
         if (result.is_error || result.subtype && result.subtype !== 'success') throw safeError(result);
         text = result.structured_output ? JSON.stringify(result.structured_output) : String(result.result ?? '');

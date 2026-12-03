@@ -18,6 +18,7 @@ const {
   thumbContentType,
   readThumbDataUri,
   pruneThumbs,
+  jpegVariant,
   THUMB_URL_PREFIX,
 } = await import('../src/core/thumbs.js');
 
@@ -197,4 +198,35 @@ test('server: /thumbs serve i file con il Content-Type giusto', async () => {
   assert.match(res.headers['content-type'], /image\/avif/);
 
   assert.equal((await request(app).get('/thumbs/manca.jpg')).status, 404);
+});
+
+test('cacheThumb: Subito in AVIF si riscarica in JPEG; un AVIF già in cache viene sostituito', async () => {
+  const url = 'https://images.sbito.it/api/v1/sbt-ads-images-pro/images/aa/avif-case';
+  const calls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (u: string) => {
+    calls.push(String(u));
+    const type = String(u).includes('-jpeg') ? 'image/jpeg' : 'image/avif';
+    const bytes = Buffer.from([1, 2, 3]);
+    return { ok: true, status: 200, headers: { get: () => type },
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } as unknown as Response;
+  }) as typeof fetch;
+  try {
+    assert.equal(jpegVariant(new URL(`${url}?rule=gallery-mobile-1x-auto`))?.searchParams.get('rule'), 'gallery-mobile-1x-jpeg');
+    assert.equal(jpegVariant(new URL('https://img4.idealista.it/x.jpg')), null);
+
+    const p = await cacheThumb(url);
+    assert.match(p as string, /\.jpg$/);
+    assert.deepEqual(calls.map((c) => new URL(c).searchParams.get('rule')), ['gallery-mobile-1x-auto', 'gallery-mobile-1x-jpeg']);
+
+    // Vecchia cache in AVIF (scaricata prima della correzione): al prossimo passaggio diventa JPEG.
+    const other = 'https://images.sbito.it/api/v1/sbt-ads-images-pro/images/bb/old-avif';
+    const hash = cacheKey(normalizeImageUrl(other));
+    writeFileSync(join(DIR, `${hash}.avif`), Buffer.from([9]));
+    const healed = await cacheThumb(other);
+    assert.equal(healed, `${THUMB_URL_PREFIX}${hash}.jpg`);
+    assert.ok(!readdirSync(DIR).includes(`${hash}.avif`), 'il vecchio AVIF viene tolto');
+  } finally {
+    globalThis.fetch = original;
+  }
 });

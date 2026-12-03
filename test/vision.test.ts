@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describePhotos } from '../src/ai/vision.js';
+import { saveConnectionConfig } from '../src/ai/connections.js';
+import { RuntimeError } from '../src/ai/runtime.js';
 import { invalidateCreds, saveKey, setPrimary } from '../src/ai/credentials.js';
 import { CATALOG } from '../src/ai/providers/catalog.js';
 import { getProvider, invalidateRegistry } from '../src/ai/providers/registry.js';
@@ -95,5 +97,67 @@ test('describePhotos: tutti i modelli in 429 → nessuna descrizione, niente ecc
     t.mock.method(getProvider('google'), 'chat', async () => { throw rateLimited(); });
     const out = await describePhotos(['a', 'b'].map(listing));
     assert.equal(out.size, 0);
+  });
+});
+
+test('describePhotos: connessione scelta per le foto giù → ripiego sui modelli configurati, connessione non richiamata', async (t) => {
+  await withTwoProviders(async () => {
+    // La connessione delle foto (qui un'API finta su google, in produzione Claude Code) fallisce sempre.
+    await saveConnectionConfig({ version: 1, tasks: { vision: { connectionId: 'foto' } },
+      connections: [{ id: 'foto', label: 'Foto', kind: 'api', provider: 'google', model: 'g-vision', vision: true, enabled: true }] });
+    let routeCalls = 0;
+    t.mock.method(getProvider('google'), 'chat', async (req: { model: string }) => {
+      if (req.model === 'g-vision') routeCalls++;
+      throw rateLimited();
+    });
+    t.mock.method(getProvider('groq'), 'chat', async () => ({ text: 'Bagno ristrutturato.', finishReason: 'stop' }));
+    const lines: string[] = [];
+
+    const out = await describePhotos(['a', 'b', 'c', 'd', 'e'].map(listing), (m) => lines.push(m));
+
+    assert.equal(out.size, 5, 'ogni foto descritta dal ripiego');
+    assert.equal(out.get('subito:e'), 'Bagno ristrutturato.');
+    assert.ok(routeCalls <= 3, `connessione richiamata ${routeCalls} volte: dopo il primo blocco va esclusa`);
+    assert.match(lines[0]!, /connessione del task \(ripiego: /);
+  });
+});
+
+test('describePhotos: connessione scelta che risponde → nessun modello di ripiego chiamato', async (t) => {
+  await withTwoProviders(async () => {
+    await saveConnectionConfig({ version: 1, tasks: { vision: { connectionId: 'foto' } },
+      connections: [{ id: 'foto', label: 'Foto', kind: 'api', provider: 'google', model: 'g-vision', vision: true, enabled: true }] });
+    let others = 0;
+    t.mock.method(getProvider('google'), 'chat', async (req: { model: string }) => {
+      if (req.model !== 'g-vision') others++;
+      return { text: 'NON È UNA FOTO REALE: disegno a matita.', finishReason: 'stop' };
+    });
+    t.mock.method(getProvider('groq'), 'chat', async () => { others++; return { text: 'x', finishReason: 'stop' }; });
+
+    const out = await describePhotos(['a', 'b'].map(listing));
+
+    assert.equal(out.get('subito:a'), 'NON È UNA FOTO REALE: disegno a matita.');
+    assert.equal(others, 0);
+  });
+});
+
+test('describePhotos: foto in formato non letto dalla connessione → solo quella salta, la connessione resta', async (t) => {
+  await withTwoProviders(async () => {
+    await saveConnectionConfig({ version: 1, tasks: { vision: { connectionId: 'foto' } },
+      connections: [{ id: 'foto', label: 'Foto', kind: 'api', provider: 'google', model: 'g-vision', vision: true, enabled: true }] });
+    let routeCalls = 0;
+    t.mock.method(getProvider('google'), 'chat', async (req: { model: string; messages: Array<{ content: Array<{ type: string; url?: string }> }> }) => {
+      if (req.model !== 'g-vision') throw rateLimited();
+      routeCalls++;
+      const url = req.messages[0]!.content.find((p) => p.type === 'image')?.url ?? '';
+      if (url.includes('/a.jpg')) throw new RuntimeError('unsupported_capability');
+      return { text: 'Cucina nuova.', finishReason: 'stop' };
+    });
+    t.mock.method(getProvider('groq'), 'chat', async () => { throw rateLimited(); });
+
+    const out = await describePhotos(['a', 'b', 'c', 'd', 'e'].map(listing));
+
+    assert.equal(routeCalls, 5, 'la connessione prova tutte le foto');
+    assert.equal(out.size, 4);
+    assert.equal(out.has('subito:a'), false);
   });
 });

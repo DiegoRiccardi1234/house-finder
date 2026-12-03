@@ -89,6 +89,19 @@ function findCached(hash: string): string | null {
 }
 
 /**
+ * Subito con `rule=…-auto` sceglie da solo il formato e per alcune foto manda AVIF, che né Claude
+ * né i modelli vision gratuiti leggono (422 / "immagini non supportate"). La stessa regola con
+ * `-jpeg` dà la stessa foto in JPEG (verificato il 03/12). `null` = nessuna variante da provare.
+ */
+export function jpegVariant(u: URL): URL | null {
+  const rule = u.searchParams.get('rule');
+  if (!u.hostname.endsWith('sbito.it') || !rule?.endsWith('-auto')) return null;
+  const v = new URL(u);
+  v.searchParams.set('rule', rule.slice(0, -'-auto'.length) + '-jpeg');
+  return v;
+}
+
+/**
  * Scarica la miniatura (se non è già in cache) e ritorna il percorso pubblico `/thumbs/<file>`.
  * `null` = non ce l'abbiamo fatta: host non ammesso, HTTP non-2xx, tipo sconosciuto, timeout.
  */
@@ -107,15 +120,25 @@ export async function cacheThumb(rawUrl: string | null | undefined): Promise<str
 
   const hash = cacheKey(url);
   const hit = findCached(hash);
-  if (hit) return THUMB_URL_PREFIX + hit;
+  // Un AVIF di Subito già in cache si riscarica in JPEG (vedi `jpegVariant`); il resto è un hit.
+  const stale = hit?.endsWith('.avif') && jpegVariant(u) ? hit : null;
+  if (hit && !stale) return THUMB_URL_PREFIX + hit;
 
   try {
-    const res = await fetch(u.toString(), {
-      headers: imageHeaders(u.hostname),
+    const get = (target: URL) => fetch(target.toString(), {
+      headers: imageHeaders(target.hostname),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return null;
-    const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    let res = await get(u);
+    if (!res.ok) return stale ? THUMB_URL_PREFIX + stale : null;
+    let type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    const jpeg = type === 'image/avif' ? jpegVariant(u) : null;
+    if (jpeg) {
+      const alt = await get(jpeg).catch(() => null);
+      const altType = (alt?.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      if (alt?.ok && altType === 'image/jpeg') { res = alt; type = altType; }
+    }
+    if (stale && type === 'image/avif') return THUMB_URL_PREFIX + stale;
     const ext = EXT_BY_TYPE[type];
     if (!ext) return null; // HTML di errore travestito da immagine, o formato che non sappiamo servire
     const buf = Buffer.from(await res.arrayBuffer());
@@ -127,9 +150,10 @@ export async function cacheThumb(rawUrl: string | null | undefined): Promise<str
     const tmp = join(THUMBS_DIR, `${file}.tmp`);
     await writeFile(tmp, buf);
     await rename(tmp, join(THUMBS_DIR, file));
+    if (stale && stale !== file) await unlink(join(THUMBS_DIR, stale)).catch(() => {});
     return THUMB_URL_PREFIX + file;
   } catch {
-    return null; // rete giù, timeout, disco pieno: la foto resta remota
+    return stale ? THUMB_URL_PREFIX + stale : null; // rete giù, timeout, disco pieno: la foto resta remota (o la vecchia copia)
   }
 }
 

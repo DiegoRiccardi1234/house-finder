@@ -38,7 +38,8 @@ test('connessioni: routing riferimenti/capacità validati e segreti separati sen
   assert.doesNotMatch(await readFile(join(dir, 'local/ai-connections.json'), 'utf8'), /connection-secret/);
   assert.match(await readFile(join(dir, 'local/providers.json'), 'utf8'), /legacy-secret/);
   await assert.rejects(saveConnectionConfig({ version: 1, connections: [apiConnection('local')], tasks: { scoring: { connectionId: 'missing' } } }));
-  await assert.rejects(saveConnectionConfig({ version: 1, connections: [{ id: 'c', label: 'Claude', kind: 'claude', vision: true }], tasks: {} }));
+  // Claude Code legge le foto (stream-json, dal 1.9.11): la connessione con immagini è valida.
+  await saveConnectionConfig({ version: 1, connections: [{ id: 'c', label: 'Claude', kind: 'claude', vision: true }], tasks: { vision: { connectionId: 'c' } } });
   await assert.rejects(saveConnectionConfig({ version: 1, connections: [{ ...apiConnection('a'), baseUrl: 'http://user:secret@localhost/v1' }], tasks: {} }));
   await assert.rejects(saveConnectionConfig({ version: 1, connections: [{ ...apiConnection('a'), baseUrl: 'http://example.invalid/v1' }], tasks: {} }));
   await assert.rejects(saveConnectionConfig({ version: 1, connections: [{ ...apiConnection('a'), baseUrl: 'https://example.invalid/v1?key=secret' }], tasks: {} }));

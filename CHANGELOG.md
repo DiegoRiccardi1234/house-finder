@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.11] - 2026-12-03
+
+### Changed
+
+- Photos can be described by the Claude Code connection (the Claude subscription): the runtime now
+  sends images with `--input-format stream-json`, and "Legge le foto" can be ticked on a Claude Code
+  connection. The free OpenRouter models stay as the fallback: if the chosen connection fails, the
+  photos of that scan go to the configured providers. On 9 real photos Claude Sonnet described 9 of 9
+  in about 2 s each; the free Gemma models answered 429 to every request, so the app had been using
+  Nemotron Nano, which described a pencil drawing as "camera ristrutturata con arredi moderni".
+- The photo prompt asks to start with "NON È UNA FOTO REALE:" for drawings, renders, generated
+  images, floor plans or logos, and the scoring prompt tells the AI not to infer the condition from
+  them and to lower the score. The top listing of the last scan (score 90) had a pencil drawing as
+  its photo.
+- Nemotron 3.5 Super VL added to the free photo models.
+
+### Fixed
+
+- Subito thumbnails served as AVIF (`rule=…-auto`) are downloaded again as JPEG (`…-jpeg`): neither
+  Claude nor the free models read AVIF, so those photos were never described. AVIF copies already in
+  the cache are replaced at the next scan.
+- A photo in a format the photo connection cannot read skips only that photo; before, one AVIF photo
+  turned the connection off for the rest of the scan.
+
 ## [1.9.10] - 2026-12-03
 
 ### Added

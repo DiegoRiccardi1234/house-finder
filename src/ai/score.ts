@@ -91,6 +91,9 @@ const SYSTEM = [
   'usali per lo score e, se li citi, citali uguali. Se quella riga manca, NON stimare minuti o km (non li puoi sapere):',
   'giudica la zona e, se serve, scrivi "distanza da verificare".',
   '',
+  'FOTO: se la riga "FOTO" dice "NON È UNA FOTO REALE" (disegno, render, immagine generata), l’annuncio non mostra',
+  'la casa vera: non dedurre stato o arredi da quell’immagine, mettilo nei cons ("foto non reali, verificare") e abbassa lo score.',
+  '',
   'Dai anche: verdict (una riga), pros (max 3), cons (max 3), worthVisit (true/false).',
 ].join('\n');
 

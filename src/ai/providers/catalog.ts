@@ -58,7 +58,10 @@ export const CATALOG: ProviderSpec[] = [
       'google/gemma-4-31b-it:free',
       'xingchen-agi/xing4.0-29b-a4b:free',
     ],
-    vision: ['google/gemma-4-26b-a4b-it:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'],
+    // Ripiego delle foto quando la connessione scelta (Claude) non risponde. Super VL aggiunto il 03/12:
+    // su 3 foto vere ha riconosciuto un disegno a matita che Nano Omni descriveva come "camera
+    // ristrutturata". L'ordine effettivo lo decide `rankModels` (salute, taglia), non questa lista.
+    vision: ['google/gemma-4-26b-a4b-it:free', 'nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'],
   },
   {
     id: 'cerebras',

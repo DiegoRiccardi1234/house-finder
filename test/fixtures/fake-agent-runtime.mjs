@@ -10,7 +10,14 @@ if (process.argv.includes('auth') && process.argv.includes('status')) {
   let input = '';
   for await (const chunk of process.stdin) input += chunk;
   if (scenario === 'hang') await new Promise(() => {});
-  else if (scenario === 'length') emit({ stop_reason: 'max_tokens', result: 'cut' });
+  else if (process.argv.includes('--input-format')) {
+    // Come il CLI vero con `--input-format stream-json`: un messaggio per riga in ingresso, eventi a righe in uscita.
+    const content = JSON.parse(input.trim()).message.content;
+    const images = content.filter((p) => p.type === 'image').map((p) => p.source.media_type);
+    emit({ type: 'system', subtype: 'init' });
+    emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'parziale' }] } });
+    emit({ type: 'result', subtype: 'success', result: `foto ${images.join(',')} · ${content.at(-1).text}` });
+  } else if (scenario === 'length') emit({ stop_reason: 'max_tokens', result: 'cut' });
   else emit({ subtype: 'success', structured_output: process.argv.includes('--json-schema') ? { json: '{"ok":true}' } : undefined, result: 'risposta Claude' });
 } else {
   createInterface({ input: process.stdin }).on('line', (line) => {

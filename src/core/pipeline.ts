@@ -99,7 +99,9 @@ async function cachePhotos(
   const targets = unique.filter((l) => {
     if (!l.thumb) return false;
     if (freshKeys.has(dedupKey(l))) return true;
-    return !isCachedThumb(store.get(dedupKey(l))?.photos[0]);
+    const saved = store.get(dedupKey(l))?.photos[0];
+    // `.avif`: copia di Subito scaricata prima che si chiedesse il JPEG (vedi `jpegVariant`).
+    return !isCachedThumb(saved) || saved!.endsWith('.avif');
   });
   const out = new Map<string, string>();
   if (!targets.length) return out;
