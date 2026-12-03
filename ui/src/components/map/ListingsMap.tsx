@@ -69,7 +69,7 @@ export default function ListingsMap({ items, zones }: { items: StoredListing[]; 
       info.textContent = [
         price != null ? `€${price}/mese` : null,
         r.ai ? `voto ${r.ai.score}` : null,
-        r.distanceKm != null ? `${r.distanceKm.toLocaleString('it-IT')} km` : null,
+        r.walkMin != null ? `${r.walkEstimated ? '~' : ''}${r.walkMin} min a piedi` : r.distanceKm != null ? `${r.distanceKm.toLocaleString('it-IT')} km` : null,
         r.geo!.precision === 'zone' ? 'posizione approssimata' : null,
       ].filter(Boolean).join(' · ');
       box.append(info);

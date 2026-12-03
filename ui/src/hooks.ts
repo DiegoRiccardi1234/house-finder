@@ -294,8 +294,8 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     setActionError(null);
     try {
       const updated = await api.setStatus(key, status);
-      // La PATCH restituisce il record salvato: la distanza è calcolata solo in lettura, si conserva.
-      setItems((prev) => prev.map((r) => (r.key === key ? { ...updated, distanceKm: r.distanceKm } : r)));
+      // La PATCH restituisce il record salvato: distanza e minuti sono calcolati solo in lettura, si conservano.
+      setItems((prev) => prev.map((r) => (r.key === key ? { ...updated, distanceKm: r.distanceKm, walkMin: r.walkMin, walkEstimated: r.walkEstimated } : r)));
       onChanged?.();
     } catch (e) {
       setActionError((e as Error).message);

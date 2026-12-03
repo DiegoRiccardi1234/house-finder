@@ -116,6 +116,10 @@ function meta(rec: StoredListing): string {
   if (rooms != null) parts.push(rooms === 1 ? 'monolocale' : rooms === 2 ? 'bilocale' : `${rooms} locali`);
   const zone = l.zone ?? f?.zona;
   if (zone) parts.push(zone);
+  if (l.postedAt) {
+    const d = new Date(l.postedAt);
+    if (!Number.isNaN(d.getTime())) parts.push(`pubblicato il ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`);
+  }
   return parts.join(' · ');
 }
 
@@ -254,13 +258,24 @@ export function ListingCard({
         </div>
 
         <p className="text-sm tabular-nums text-muted">{meta(rec)}</p>
-        {rec.distanceKm != null ? (
+        {rec.walkMin != null && !rec.walkEstimated ? (
           <p className="text-sm text-ink-soft">
-            {km(rec.distanceKm)} {refLabel ? `da ${refLabel.toLowerCase()}` : 'dal riferimento'}
-            <span className="text-faint"> · in linea d'aria{rec.geo?.precision === 'zone' ? ', posizione approssimata' : ''}</span>
+            {rec.walkMin} min a piedi {refLabel ? `da ${refLabel.toLowerCase()}` : 'dal riferimento'}
+            {rec.distanceKm != null && <span className="text-faint"> · {km(rec.distanceKm)} in linea d'aria</span>}
+          </p>
+        ) : rec.distanceKm != null ? (
+          <p className="text-sm text-ink-soft">
+            {rec.walkMin != null ? `~${rec.walkMin} min a piedi` : km(rec.distanceKm)} {refLabel ? `da ${refLabel.toLowerCase()}` : 'dal riferimento'}
+            <span className="text-faint">
+              {' '}· stima da {km(rec.distanceKm)} in linea d'aria{rec.geo?.precision === 'zone' ? ', posizione approssimata' : ''}
+            </span>
           </p>
         ) : refLabel ? (
-          <p className="text-xs text-faint">Posizione da verificare: l'annuncio non dice la via.</p>
+          <p className="text-xs text-faint">
+            {rec.fields?.indirizzo
+              ? `Posizione da verificare: «${rec.fields.indirizzo}» non si trova sulla mappa.`
+              : "Posizione da verificare: l'annuncio non dice la via."}
+          </p>
         ) : null}
 
         {rec.auto && (

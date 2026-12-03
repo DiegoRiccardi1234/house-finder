@@ -21,6 +21,8 @@ export interface RawCard {
   details: string[]; // ["2 locali", "45 m²", "4º piano…"] (tempo-mezzi già escluso)
   description: string | null; // snippet troncato dalla lista (p.item-description)
   img: string | null;
+  /** Nome dell'agenzia dal logo della card (`.logo-branding img[alt]`), se c'è. */
+  agency?: string | null;
 }
 
 function parsePrice(s: string): number | null {
@@ -66,7 +68,23 @@ export function mapRaw(r: RawCard): Listing | null {
     zone: zoneFromTitle(r.title),
     thumb: r.img,
     desc: r.description || null,
+    // Il logo c'è solo per le agenzie (23 card su 30 il 03/12). Senza logo non si sa ancora: lo
+    // dice la pagina dell'annuncio (`idealistaAdvertiser`), altrimenti decide l'AI.
+    advertiser: r.agency?.trim() ? { company: true, name: r.agency.trim() } : null,
   };
+}
+
+/**
+ * Chi pubblica, dalla pagina dell'annuncio. Visto dal vivo il 03/12 su 9 annunci di Torino:
+ * `.professional-name` è «Privato Martina» o «Professionista Vendocasa San Salvario», e
+ * `.advertiser-name` il solo nome. Un'etichetta diversa = non si sa (`null`): non si indovina.
+ */
+export function idealistaAdvertiser(professional: string | null | undefined, name: string | null | undefined): Listing['advertiser'] {
+  const label = (professional ?? '').replace(/\s+/g, ' ').trim();
+  const who = (name ?? '').replace(/\s+/g, ' ').trim().replace(/\s*\.$/, '') || null;
+  if (/^privato\b/i.test(label)) return { company: false, name: who };
+  if (/^professionista\b/i.test(label)) return { company: true, name: who };
+  return null;
 }
 
 /** Senza card o un segnale di pagina vuota verificato dal vivo, non dichiarare successo. */
@@ -76,8 +94,8 @@ export function mapCards(raw: RawCard[]): Listing[] {
   return listings;
 }
 
-/** Testo completo dalla pagina dettaglio: descrizione + scheda (piano/classe/ascensore). Best-effort. */
-async function fetchDetail(ctx: BrowserContext, url: string): Promise<string | null> {
+/** Testo completo dalla pagina dettaglio (descrizione + scheda) e chi pubblica. Best-effort. */
+async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: string | null; advertiser: Listing['advertiser'] }> {
   const page = await ctx.newPage();
   try {
     await gotoResilient(page, url);
@@ -92,11 +110,13 @@ async function fetchDetail(ctx: BrowserContext, url: string): Promise<string | n
       )
         .map((li) => (li as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
         .filter(Boolean);
-      return { desc, feats };
+      const professional = (document.querySelector('.professional-name') as HTMLElement | null)?.innerText ?? null;
+      const name = (document.querySelector('.advertiser-name') as HTMLElement | null)?.innerText ?? null;
+      return { desc, feats, professional, name };
     });
     const scheda = detail.feats.length ? `SCHEDA: ${detail.feats.join(' · ')}` : '';
     const out = [detail.desc, scheda].filter(Boolean).join('\n');
-    return out || null;
+    return { text: out || null, advertiser: idealistaAdvertiser(detail.professional, detail.name) };
   } finally {
     await page.close();
   }
@@ -132,7 +152,8 @@ export const idealista: Source = {
           const description = descEl ? (descEl.textContent || '').replace(/\s+/g, ' ').trim() : null;
           const imgEl = el.querySelector('img');
           const img = imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src') || null;
-          return { id: el.getAttribute('data-element-id'), href, title, priceText, details, description, img };
+          const agency = el.querySelector('.logo-branding img')?.getAttribute('alt') || null;
+          return { id: el.getAttribute('data-element-id'), href, title, priceText, details, description, img, agency };
         });
       });
       listings = mapCards(raw);
@@ -144,7 +165,8 @@ export const idealista: Source = {
     const targets = listings.filter((l) => matches(l, p)).slice(0, DETAIL_CAP);
     for (const l of targets) {
       const full = await fetchDetail(ctx, l.url).catch(() => null);
-      if (full) l.desc = full;
+      if (full?.text) l.desc = full.text;
+      if (full?.advertiser) l.advertiser = full.advertiser;
     }
     return listings;
   },

@@ -37,7 +37,7 @@ export const DEFAULT_FILTERS: ListingFilters = {
   aria: false,
   autonomo: false,
   days: '',
-  maxKm: '',
+  maxWalk: '',
   inArea: false,
   withoutGeo: true,
 };

@@ -15,8 +15,10 @@ export interface Listing {
   zone?: string | null;
   thumb?: string | null;
   desc?: string | null;
-  /** Chi pubblica, dichiarato dal portale (Subito). */
+  /** Chi pubblica, dichiarato dal portale (Subito, Immobiliare, Idealista). */
   advertiser?: { company: boolean; name: string | null } | null;
+  /** Quando è stato pubblicato, se la fonte lo dice (post dei gruppi Facebook). ISO. */
+  postedAt?: string | null;
 }
 
 export interface AiScore {
@@ -91,6 +93,9 @@ export interface StoredListing {
   goneAt?: string;
   /** Calcolata dal server: distanza in linea d'aria dal punto di riferimento. */
   distanceKm?: number | null;
+  /** Calcolati dal server: minuti a piedi fino al riferimento (percorso OSM o stima dalla linea d'aria). */
+  walkMin?: number | null;
+  walkEstimated?: boolean;
 }
 
 export interface ChannelMeta {
@@ -401,7 +406,8 @@ export interface ListingFilters {
   aria: boolean;
   autonomo: boolean;
   days: string; // '' | '1' | '3' | '7' | '14'
-  maxKm: string;
+  /** Minuti a piedi al massimo dal riferimento. */
+  maxWalk: string;
   inArea: boolean;
   /** Con distanza o area: tieni anche chi non ha una posizione nota. */
   withoutGeo: boolean;

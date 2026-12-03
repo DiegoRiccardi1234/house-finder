@@ -1,6 +1,6 @@
 import type { GeoPoint, Listing } from './types.js';
 import { dedupKey, groupCityOf, textSignature } from './state.js';
-import { applyRules, cityOf } from './rules.js';
+import { applyRules, checkRules, cityOf } from './rules.js';
 import { bboxOf, geocodeAddress, streetFromText } from './geocode.js';
 import { loadProfile, type Profile } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
@@ -11,6 +11,7 @@ import { describePhotos, visionConfigured } from '../ai/vision.js';
 import { cacheThumbs, isCachedThumb, pruneThumbs } from './thumbs.js';
 import { beginScoringTask, endScoringTask } from '../ai/endpoint-health.js';
 import { knownContact, publisherNote } from './contact.js';
+import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.js';
 
 /**
  * Pipeline importabile: raccoglie annunci dai canali, li de-duplica, li valuta con l'AI e
@@ -37,6 +38,11 @@ export interface RunOptions {
    * `false` = non cercare (test, prove offline).
    */
   geocode?: false | ((address: string, city: string, bbox: [number, number, number, number] | null) => Promise<GeoPoint | null>);
+  /**
+   * Come calcolare i metri a piedi fra annuncio e riferimento. Default: routing OSM (`core/walk.ts`).
+   * `false` = non calcolare (test, prove offline).
+   */
+  walk?: false | ((from: GeoPoint, to: { lat: number; lng: number }) => Promise<number | null>);
   /** Se aprire le pagine degli annunci spariti dai risultati per sapere se sono tolti. Default sì. */
   checkGone?: boolean;
 }
@@ -134,9 +140,26 @@ export async function ingest(
   if (merged) log(`[${channel}] ${merged} post identici in altri gruppi: uniti all'annuncio già trovato`);
   const unique = kept;
   const freshKeys = new Set(unique.filter((l) => store.isNew(l)).map(dedupKey));
-  const scoreTargets = unique.filter((l) => freshKeys.has(dedupKey(l)) || !store.get(dedupKey(l))?.ai);
+  const needAi = unique.filter((l) => freshKeys.has(dedupKey(l)) || !store.get(dedupKey(l))?.ai);
 
   log(`[${channel}] raccolti ${listings.length} · unici ${unique.length} · nuovi ${freshKeys.size}`);
+
+  // Le regole che si decidono senza AI (prezzo e locali dichiarati, posizione del portale fuori
+  // area, stanza dal testo, servizio a pagamento): chi le viola non costa foto né voto. Il 02/12
+  // 70 stanze su 191 post FB erano passate dall'AI per essere scartate subito dopo. `applyRules`,
+  // a fine ingest, arriva allo stesso esito perché guarda gli stessi dati.
+  const preProfile = doScore && needAi.length ? loadProfile() : null;
+  const preDismissed = new Set<string>();
+  if (preProfile) {
+    for (const l of needAi) {
+      const key = dedupKey(l);
+      const prev = store.get(key);
+      if (prev?.manualAt) continue; // scelto a mano: si valuta comunque
+      if (checkRules(provisionalRecord(l, key, channel, prev, hints.cityByKey?.get(key)), preProfile)) preDismissed.add(key);
+    }
+    if (preDismissed.size) log(`[${channel}] ${preDismissed.size} scartati dalle regole prima dell'AI (niente voto)`);
+  }
+  const scoreTargets = needAi.filter((l) => !preDismissed.has(dedupKey(l)));
 
   // Prima di tutto il resto: le foto in locale. Serve al vision (i provider non arrivano alle CDN
   // hotlink-bloccate) e all'archivio (gli URL Facebook scadono in pochi giorni).
@@ -159,7 +182,7 @@ export async function ingest(
     const enriched = scoreTargets.map((l) => {
       const v = visions.get(dedupKey(l));
       // FOTO prima del testo: la descrizione si taglia a 1500 caratteri, e in coda andava persa.
-      return forAi(l, v);
+      return forAi(l, v, store.get(dedupKey(l))?.walk);
     });
     try {
       log(`[${channel}] valuto ${enriched.length} annunci con l'AI…`);
@@ -197,7 +220,7 @@ export async function ingest(
           ai: res?.ai ?? null,
           fields: res?.fields ?? null,
           visionSummary: visions.get(key) ?? null,
-          ...(res ? { scoredContact: knownContact(l) } : {}),
+          ...(res ? { scoredContact: knownContact(l), scoredWalkMin: null } : {}),
           photos: photo ? [photo] : [],
           notified: false,
           ...(city ? { city } : {}),
@@ -207,7 +230,7 @@ export async function ingest(
         // `photos` solo se abbiamo appena messo in cache la foto (self-heal degli URL scaduti).
         store.upsert(l, now, {
           ...(local ? { photos: [local] } : {}),
-          ...(res ? { ai: res.ai, fields: res.fields, visionSummary: visions.get(key), scoredContact: knownContact(l) } : {}),
+          ...(res ? { ai: res.ai, fields: res.fields, visionSummary: visions.get(key), scoredContact: knownContact(l), scoredWalkMin: store.get(key)?.walk?.min ?? null } : {}),
           ...(city ? { city } : {}),
           ...(geo ? { geo } : {}),
         });
@@ -221,8 +244,31 @@ export async function ingest(
   if (rules.dismissed || rules.restored || rules.ask) {
     log(`[${channel}] regole del profilo: ${rules.dismissed} scartati in automatico · ${rules.restored} rimessi fra i nuovi · ${rules.ask} da chiedere`);
   }
+  // Dopo le regole: il percorso a piedi serve solo a chi resta visibile.
+  await walkListings(store, profile, log, channel, opts.walk);
 
   return { channel, collected: listings.length, unique: unique.length, fresh: freshKeys.size, newRecords, errors, outcome: errors.length ? 'partial' : 'succeeded' };
+}
+
+/** Il record come sarà prima del voto: solo i dati del portale/post, niente campi AI. */
+export function provisionalRecord(l: Listing, key: string, channel: ChannelId, prev: StoredListing | undefined, cityHint?: string): StoredListing {
+  const city = cityHint ?? citySlugOf(groupCityOf(l)) ?? prev?.city ?? null;
+  return {
+    key,
+    listing: l,
+    ai: null,
+    fields: null,
+    visionSummary: null,
+    photos: [],
+    channel,
+    firstSeen: prev?.firstSeen ?? '',
+    lastSeen: prev?.lastSeen ?? '',
+    status: 'new',
+    notified: false,
+    city,
+    geo: l.geo ?? prev?.geo ?? null,
+    ...(prev?.goneAt ? { goneAt: prev.goneAt } : {}),
+  };
 }
 
 /**
@@ -300,9 +346,17 @@ export async function locateListings(
     const bbox = zone?.area?.polygon ? bboxOf(zone.area.polygon) : zone?.riferimento ? bboxOf(around(zone.riferimento), 0) : null;
     const cityLabel = city ? labelOf(city) : (rec.fields?.citta ?? '');
     const address = addressOf(rec);
-    const hit = await geocode(address ?? zoneQuery(rec)!, cityLabel, bbox);
+    let hit = await geocode(address ?? zoneQuery(rec)!, cityLabel, bbox);
+    let fromZone = !address;
+    // Via scritta ma che la mappa non conosce (03/12: «Via Rosario di Santa Fè, 27», assente da
+    // OpenStreetMap): meglio il quartiere che niente, così l'area e i minuti a piedi valgono almeno
+    // come stima. Prima l'annuncio restava senza posizione, con voto 90 e fuori da ogni filtro.
+    if (!hit && address && zoneQuery(rec)) {
+      hit = await geocode(zoneQuery(rec)!, cityLabel, bbox);
+      fromZone = true;
+    }
     // Dal solo quartiere non si ricava mai più di una posizione approssimata, qualunque cosa trovi.
-    const point = hit && !address ? { ...hit, precision: 'zone' as const } : hit;
+    const point = hit && fromZone ? { ...hit, precision: 'zone' as const } : hit;
     // Mai peggiorare: un quartiere trovato da noi non sostituisce quello del portale.
     if (point && (!rec.geo || GEO_RANK[point.precision] > GEO_RANK[rec.geo.precision])) {
       rec.geo = point;
@@ -323,6 +377,52 @@ function around(p: { lat: number; lng: number }): [number, number][] {
 // GEOCODE=off spegne la ricerca degli indirizzi (test e prove offline: niente rete).
 const defaultGeocode = (address: string, city: string, bbox: [number, number, number, number] | null) =>
   process.env.GEOCODE === 'off' ? Promise.resolve(null) : geocodeAddress(address, city, bbox);
+
+// Stesso interruttore per il percorso a piedi: anche lui è rete verso OpenStreetMap.
+const defaultWalk = (from: GeoPoint, to: { lat: number; lng: number }) =>
+  process.env.GEOCODE === 'off' ? Promise.resolve(null) : walkMeters(from, to);
+
+/** Quanti percorsi a piedi chiedere al massimo in una scansione: il resto alla prossima (1 al secondo). */
+const WALK_PER_RUN = 60;
+
+/** Il punto di riferimento della città dell'annuncio (la sede di lavoro), come `distanceOf` della UI. */
+export function referenceOf(rec: StoredListing, profile: Profile): { lat: number; lng: number } | null {
+  const city = cityOf(rec, profile);
+  return (city ? profile.zones.find((z) => z.city === city) : profile.zones.find((z) => z.riferimento))?.riferimento ?? null;
+}
+
+/**
+ * Minuti a piedi fino al riferimento per gli annunci visibili con via o civico. Si rifà solo se
+ * la posizione o il riferimento sono cambiati. Best-effort, come la ricerca degli indirizzi.
+ */
+export async function walkListings(
+  store: ListingStore,
+  profile: Profile,
+  log: LogFn,
+  channel: string,
+  walk: RunOptions['walk'] = defaultWalk,
+): Promise<number> {
+  if (walk === false) return 0;
+  const todo: { rec: StoredListing; ref: { lat: number; lng: number }; pair: string }[] = [];
+  for (const rec of store.all()) {
+    if (rec.status === 'dismissed') continue;
+    const ref = referenceOf(rec, profile);
+    if (!walkable(rec.geo) || !ref) {
+      if (rec.walk) rec.walk = null; // posizione peggiorata o riferimento tolto: niente minuti vecchi
+      continue;
+    }
+    const pair = pairKey(rec.geo, ref);
+    if (rec.walk?.pair !== pair) todo.push({ rec, ref, pair });
+  }
+  let found = 0;
+  for (const { rec, ref, pair } of todo.slice(0, WALK_PER_RUN)) {
+    const m = await walk(rec.geo!, ref);
+    rec.walk = m == null ? null : { m, min: minutesOf(m), pair };
+    if (m != null) found++;
+  }
+  if (todo.length) log(`[${channel}] percorso a piedi: ${found}/${Math.min(todo.length, WALK_PER_RUN)} calcolati`);
+  return found;
+}
 
 /** Risultato dell'email + commit differito: le mail si marcano lette SOLO dopo un save riuscito. */
 interface EmailRun {
@@ -485,9 +585,24 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
  * L'annuncio come lo legge l'AI: chi pubblica (se lo sa il codice), poi la descrizione delle foto,
  * poi il testo. Tutto in testa perché la descrizione si taglia a 1500 caratteri.
  */
-export function forAi(l: Listing, vision?: string | null): Listing {
-  const head = [publisherNote(l), vision ? `FOTO: ${vision}` : null].filter(Boolean);
+export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null): Listing {
+  const head = [publisherNote(l), walkNote(walk), vision ? `FOTO: ${vision}` : null].filter(Boolean);
   return head.length ? { ...l, desc: [...head, l.desc].filter(Boolean).join('\n') } : l;
+}
+
+/** I minuti a piedi veri, per l'AI: il prompt le dice di usarli e di non stimarli quando mancano. */
+export function walkNote(walk?: WalkInfo | null): string | null {
+  if (!walk) return null;
+  return `A PIEDI: ${walk.min} min fino al riferimento (${(walk.m / 1000).toFixed(1).replace('.', ',')} km di percorso, calcolato dall'app)`;
+}
+
+/** Minuti di differenza oltre i quali un voto dato con un'altra distanza va rifatto. */
+const WALK_RESCORE_MIN = 5;
+
+/** Il voto è stato dato senza i minuti a piedi veri, o con minuti molto diversi da quelli di ora. */
+function walkChanged(r: StoredListing): boolean {
+  if (!r.walk) return false;
+  return r.scoredWalkMin == null || Math.abs(r.scoredWalkMin - r.walk.min) >= WALK_RESCORE_MIN;
 }
 
 /** Quanti voti rifare al massimo in una scansione. */
@@ -496,14 +611,16 @@ const RESCORE_PER_RUN = 10;
 /**
  * Annunci visibili il cui «chi pubblica» è cambiato dopo il voto: il portale letto dopo (1.9.7),
  * un servizio a pagamento riconosciuto dopo. L'AI li rivaluta una volta, col dato giusto.
- * Deciso da Diego il 02/12: solo questi, non tutto l'archivio.
+ * Deciso da Diego il 02/12: solo questi, non tutto l'archivio. Dal 03/12 anche quelli votati senza
+ * i minuti a piedi veri (calcolati solo dopo il voto, perché servono l'indirizzo letto dall'AI).
  */
 export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE_PER_RUN): StoredListing[] {
   const out: StoredListing[] = [];
   for (const r of records) {
     if (r.status === 'dismissed' || !r.ai) continue;
     const now = knownContact(r.listing);
-    if (now == null || r.scoredContact === now) continue;
+    const contactChanged = now != null && r.scoredContact !== now;
+    if (!contactChanged && !walkChanged(r)) continue;
     out.push(r);
   }
   return out.sort((a, b) => (b.ai?.score ?? 0) - (a.ai?.score ?? 0)).slice(0, limit);
@@ -513,9 +630,9 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
 export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<number> {
   const targets = rescoreTargets(store.all());
   if (!targets.length || !aiConfigured()) return 0;
-  log(`[rivaluto] ${targets.length} annunci: chi pubblica è cambiato dopo il voto`);
+  log(`[rivaluto] ${targets.length} annunci: chi pubblica o i minuti a piedi sono cambiati dopo il voto`);
   try {
-    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary)), log, { resetPenalties: false });
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk)), log, { resetPenalties: false });
     let done = 0;
     for (const r of targets) {
       const res = scores.get(r.key);
@@ -524,6 +641,7 @@ export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<n
       r.ai = res.ai;
       r.fields = res.fields;
       r.scoredContact = knownContact(r.listing);
+      r.scoredWalkMin = r.walk?.min ?? null;
       done++;
       log(`[rivaluto] ${r.listing.title.slice(0, 50)}: ${before ?? '-'} → ${res.ai.score}`);
     }

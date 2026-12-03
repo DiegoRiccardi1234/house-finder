@@ -30,3 +30,34 @@ test('rescoreTargets: visibili il cui «chi pubblica» è cambiato dopo il voto,
   ];
   assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['gorizia', 'agenzia']);
 });
+
+test('forAi: i minuti a piedi veri in testa, prima delle foto', () => {
+  const l = forAi({ source: 'idealista', id: '1', url: 'u', title: 't', price: 1, desc: 'testo' }, 'luminoso', { min: 14, m: 1081, pair: 'p' });
+  assert.deepEqual(l.desc!.split('\n'), ["A PIEDI: 14 min fino al riferimento (1,1 km di percorso, calcolato dall'app)", 'FOTO: luminoso', 'testo']);
+});
+
+test('rescoreTargets: votati senza i minuti a piedi veri, o con minuti molto diversi', () => {
+  const walk = (min: number) => ({ min, m: min * 80, pair: 'p' });
+  const list = [
+    rec('arduino', { walk: walk(14) }), // vecchio voto, senza minuti: si rifà
+    rec('nuovo', { walk: walk(20), scoredWalkMin: null }),
+    rec('uguale', { walk: walk(14), scoredWalkMin: 12 }), // 2 minuti: non vale una chiamata
+    rec('cambiato', { walk: walk(30), scoredWalkMin: 14 }),
+    rec('senzapercorso', { scoredWalkMin: null }),
+    rec('scartato', { status: 'dismissed', walk: walk(5) }),
+  ];
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key).sort(), ['arduino', 'cambiato', 'nuovo']);
+});
+
+test('store: una nuova scansione non cancella i minuti a piedi né i minuti noti al voto', async () => {
+  const { ListingStore } = await import('../src/core/store.js');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const store = await ListingStore.load(join(tmpdir(), `hf-walk-${process.pid}-${Date.now()}.json`));
+  const l = { source: 'subito', id: '7', url: 'https://x/7', title: 'Bilocale', price: 450 };
+  const r = store.upsert(l, '2026-12-03T10:00:00Z', { scoredWalkMin: 14 });
+  r.walk = { min: 14, m: 1081, pair: 'p' };
+  const again = store.upsert(l, '2026-12-04T10:00:00Z');
+  assert.deepEqual(again.walk, { min: 14, m: 1081, pair: 'p' });
+  assert.equal(again.scoredWalkMin, 14);
+});

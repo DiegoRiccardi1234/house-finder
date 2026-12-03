@@ -65,6 +65,30 @@ test('casa intera con spazi condivisi: non è una stanza', () => {
   assert.equal(isRoomOffer('trilocale ideale per condivisione'), false);
   assert.equal(isRoomOffer('appartamento condiviso, stanza singola'), true);
   assert.equal(isRoomOffer('camera in appartamento condiviso'), true);
+});
+
+test('isRoomOffer senza tipologia: il testo del post, solo con frasi forti (post veri del 02/12)', () => {
+  const g = (t: string) => `[Affitti Torino Privati · torino] Mario Rossi · post ${t}`;
+  // Stanze: prima passavano dall'AI.
+  assert.equal(isRoomOffer(null, 'Libera subito, camera in via Susa 42 Torino', g('Libera subito, camera in via Susa 42 Torino, cerchiamo coinquilina')), true);
+  assert.equal(isRoomOffer(null, 'MIRAFIORI SUD – TORINO | ULTIMA CAMERA GRANDE DISPONIBILE', g('Disponibile ultima camera grande in appartamento condiviso')), true);
+  assert.equal(isRoomOffer(null, 'Ciao', g('Ciao posto letto in camera condivisa con lavoratore italiano')), true);
+  assert.equal(isRoomOffer(null, 'Privato affitta', g('Privato affitta stanza doppia in appartamento condiviso')), true);
+  // Frasi trovate il 03/12 fra le stanze che passavano ancora dall'AI.
+  assert.equal(isRoomOffer(null, 'ZONA MILLEFONTI', g('ZONA MILLEFONTI, CAMERA CON BAGNO PRIVATO, CUCINA CONDIVISA, 3520261957')), true);
+  assert.equal(isRoomOffer(null, 'Ciao', g('Ciao ho una camera doppia per 2 persone a Mirafiori nord santa Rita')), true);
+  assert.equal(isRoomOffer(null, 'Propongo', g('Propongo in Zona San Paolo una stanza in un trilocale ristrutturato e completamente ARREDATO')), true);
+  assert.equal(isRoomOffer(null, 'APPARTAMENTO RISTRUTTURATO CON CAMERE PRIVATE', g('APPARTAMENTO RISTRUTTURATO CON CAMERE PRIVATE PER LAVORATORI FUORI SEDE')), true);
+  assert.equal(isRoomOffer(null, 'CAMERE IN AFFITTO A TORINO – ARREDAMENTO NUOVO', g('Camere singole e doppie')), true);
+  assert.equal(isRoomOffer(null, 'Annuncio appena pubblicato', 'Annuncio appena pubblicato 550 € 3 camere da letto 1 bagno Solo stanza Torino'), true);
+  assert.equal(isRoomOffer(null, 'Ciao', g('Si libera DAL 15 DICEMBRE una camera spaziosa in appartamento condiviso')), true);
+  assert.equal(isRoomOffer(null, 'Monolocale 1 bagno Solo stanza', '375 € Monolocale 1 bagno Solo stanza Tolmezzo'), false);
+  assert.equal(isRoomOffer(null, 'Camera da letto', 'Camera da letto armadio 2,80/3 metri'), false);
+  // Case intere: restano all'AI.
+  assert.equal(isRoomOffer(null, 'Appartamento con due camere a Torino – 1.000 €/mese', '[Torino affitti · torino] Coinquilino - Stanze e case in affitto · post Appartamento con due camere a Torino'), false);
+  assert.equal(isRoomOffer(null, 'AFFITTASI BILOCALE – TORINO, ZONA SAN PAOLO', g('Bilocale arredato: camera matrimoniale, cucina, bagno')), false);
+  assert.equal(isRoomOffer(null, 'Affittasi in zona Nizza', g('Affittasi appartamento con camera doppia e soggiorno')), false);
+  assert.equal(isRoomOffer(null, 'Bilocale con giardino', g('Bilocale con giardino condiviso, libera da gennaio')), false);
   // Chi cerca una casa da condividere accetta le offerte in condivisione.
   const condivisa = profile({ searches: [{ id: 'c', city: 'torino', label: 'Torino · da condividere', maxPrice: 1200, minRooms: 3, tipo: 'condivisa' }] });
   assert.equal(checkRules(rec({}, { tipologia: 'posto letto in casa condivisa', locali: null }), condivisa), null);
@@ -278,6 +302,21 @@ test('posizione dal quartiere quando manca l\'indirizzo: approssimata, mai la ci
   assert.equal(conVia.geo?.precision, 'street');
   assert.equal(soloZona.geo?.precision, 'zone');
   assert.equal(soloCitta.geo, undefined);
+});
+
+test('via che la mappa non conosce: si ripiega sul quartiere, come posizione approssimata', async () => {
+  const { locateListings } = await import('../src/core/pipeline.js');
+  // 03/12: «Via Rosario di Santa Fè, 27» non è in OpenStreetMap; l'annuncio restava senza posizione.
+  const r = rec({}, { indirizzo: 'Via Rosario di Santa Fè, 27', zona: 'Filadelfia' });
+  const asked: string[] = [];
+  const geocode = async (address: string) => {
+    asked.push(address);
+    return address === 'Filadelfia' ? { lat: 45.04, lng: 7.66, precision: 'street' as const, source: 'geocode' as const } : null;
+  };
+  const store = { all: () => [r] } as unknown as ListingStore;
+  assert.equal(await locateListings(store, profile(), () => {}, 'test', geocode), 1);
+  assert.deepEqual(asked, ['Via Rosario di Santa Fè, 27', 'Filadelfia']);
+  assert.equal(r.geo?.precision, 'zone');
 });
 
 test('servizio a pagamento: scartato col motivo, contatto corretto anche sui preferiti', () => {

@@ -8,6 +8,7 @@ import { ingest, runEmail, runPipeline } from '../src/core/pipeline.js';
 import type { Listing } from '../src/core/types.js';
 import { Mailbox, type EmailMessage } from '../src/sources/email/imap.js';
 import { invalidateMail } from '../src/config/mail.js';
+import { invalidateProfile } from '../src/config/profile.js';
 import { invalidateCreds } from '../src/ai/credentials.js';
 import { getProvider, invalidateRegistry } from '../src/ai/providers/registry.js';
 import { beginScoringTask, endScoringTask } from '../src/ai/endpoint-health.js';
@@ -248,4 +249,39 @@ test('ingest: AI parziale resta visibile; scansione successiva recupera solo il 
     assert.equal(fixture.store.get('immobiliare:2')?.status, 'contacted');
     assert.equal(calls, 2);
   } finally { endScoringTask(); }
+});
+
+test('ingest: chi viola una regola decidibile senza AI non arriva all\'AI, nemmeno alla scansione dopo', async (t) => {
+  const fixture = await isolatedMailbox(t, []);
+  process.env.CUSTOM_BASE_URL = 'http://test.invalid';
+  process.env.AI_PROVIDER = 'custom';
+  process.env.AI_MODEL = 'test-26b-instruct';
+  invalidateRegistry();
+  invalidateProfile(); // il tetto di 750 € del fixture, non il profilo letto da un test prima
+  t.after(() => invalidateProfile());
+  const prompts: string[] = [];
+  t.mock.method(getProvider('custom'), 'chat', async (req: unknown) => {
+    prompts.push(JSON.stringify(req));
+    return { text: '{"scores":[{"id":"immobiliare:1","score":70}]}', finishReason: 'stop' };
+  });
+  const batch = [
+    L('1'),
+    L('2', { price: 1200 }), // tetto 750
+    L('3', { source: 'fb-group', url: 'https://www.facebook.com/groups/1/posts/3/', title: 'Libera da gennaio', price: null, desc: '[Gruppo · torino] Anna · post Libera da gennaio stanza singola in appartamento condiviso con due ragazze' }),
+  ];
+  const options = { store: fixture.store, score: true, vision: false, log: () => {} };
+  beginScoringTask();
+  try {
+    await ingest(batch, 'immobiliare', options);
+    await ingest(batch, 'immobiliare', options); // già visti senza voto: la regola vale ancora, niente AI
+  } finally { endScoringTask(); }
+  assert.equal(prompts.length, 1, prompts.map((p) => (p.match(/(?:immobiliare|fb-group):\d/g) ?? []).join(',')).join(' | '));
+  assert.ok(!prompts[0]!.includes('immobiliare:2') && !prompts[0]!.includes('fb-group:3'));
+  assert.equal(fixture.store.get('immobiliare:1')?.ai?.score, 70);
+  for (const [key, rule] of [['immobiliare:2', 'prezzo'], ['fb-group:3', 'stanza']] as const) {
+    const r = fixture.store.get(key)!;
+    assert.equal(r.ai, null);
+    assert.equal(r.status, 'dismissed');
+    assert.equal(r.auto?.rule, rule);
+  }
 });

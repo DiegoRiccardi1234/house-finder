@@ -114,7 +114,7 @@ export function FilterBar({
   const citySlugs = Array.from(new Set(searches.map((s) => s.city)));
   const labelOf = (slug: string) => cities.find((c) => c.slug === slug)?.label ?? slug;
   const extra = [
-    filters.sqmMin, filters.sqmMax, filters.bagni, filters.days, filters.maxKm, filters.city, filters.channel, filters.arredato,
+    filters.sqmMin, filters.sqmMax, filters.bagni, filters.days, filters.maxWalk, filters.city, filters.channel, filters.arredato,
   ].filter(Boolean).length
     + filters.piano.length
     + [filters.ascensore, filters.aria, filters.autonomo, filters.soloPrivati, filters.inArea].filter(Boolean).length
@@ -256,12 +256,12 @@ export function FilterBar({
                 {hasReference && (
                   <label className="flex items-center gap-2 text-sm text-ink-soft">
                     Entro
-                    <Input aria-label="Distanza massima in km" type="number" min={0} step={0.5} className="w-20" value={filters.maxKm} onChange={(e) => set('maxKm', e.target.value)} />
-                    km dal riferimento
+                    <Input aria-label="Minuti a piedi al massimo" type="number" min={0} step={5} className="w-20" value={filters.maxWalk} onChange={(e) => set('maxWalk', e.target.value)} />
+                    min a piedi dal riferimento
                   </label>
                 )}
                 {hasArea && <Check checked={filters.inArea} onChange={(v) => set('inArea', v)}>Solo dentro l'area disegnata</Check>}
-                {(filters.maxKm || filters.inArea) && (
+                {(filters.maxWalk || filters.inArea) && (
                   <Check checked={filters.withoutGeo} onChange={(v) => set('withoutGeo', v)}>Tieni chi non dice la via</Check>
                 )}
               </div>

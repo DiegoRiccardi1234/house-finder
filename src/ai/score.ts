@@ -87,6 +87,10 @@ const SYSTEM = [
   'Un servizio a pagamento (chiede una quota per i contatti) è un costo in più e un rischio: mettilo nei cons e abbassa lo score',
   'quanto ritieni giusto; la casa può comunque essere buona.',
   '',
+  'DISTANZA DAL RIFERIMENTO: se la descrizione ha una riga "A PIEDI", sono i minuti del percorso vero calcolato dall\'app:',
+  'usali per lo score e, se li citi, citali uguali. Se quella riga manca, NON stimare minuti o km (non li puoi sapere):',
+  'giudica la zona e, se serve, scrivi "distanza da verificare".',
+  '',
   'Dai anche: verdict (una riga), pros (max 3), cons (max 3), worthVisit (true/false).',
 ].join('\n');
 

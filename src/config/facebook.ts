@@ -25,6 +25,11 @@ export interface FbMarketTarget {
 
 export const FB_STATE_PATH = process.env.FB_STATE_PATH ?? 'state/fb-state.json';
 export const FB_MAX_SCROLL = Number(process.env.FB_MAX_SCROLL ?? '6'); // feed virtualizzato: più scroll = più post accumulati
+/**
+ * Un post di gruppo più vecchio di così non diventa un annuncio (deciso da Diego il 03/12: una casa
+ * offerta da più di un mese di solito è già presa). Un post senza data leggibile resta.
+ */
+export const FB_MAX_POST_AGE_DAYS = Number(process.env.FB_MAX_POST_AGE_DAYS ?? '30');
 
 // Placeholder: i gruppi veri vanno in `data/local/facebook.json` (dalla UI ci finiscono da soli).
 // Non in `data/facebook.json`: è un esempio versionato, e nel bundle l'aggiornamento lo riscrive.

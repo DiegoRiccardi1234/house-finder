@@ -4,12 +4,15 @@ import type { FbGroup } from '../config/facebook.js';
 import { gotoResilient, autoScroll } from './page-utils.js';
 import { settleFacebookContent } from './fb-load.js';
 import { BrowserClosedError, isBrowserClosed } from './fb-session.js';
-import { fbItemId, parsePrice, smartTitle, cleanText, stripFbChrome, looksLikeListing, isShortTerm } from './fb-parse.js';
+import { fbItemId, parsePrice, smartTitle, cleanText, stripFbChrome, looksLikeListing, isShortTerm, parseFbDate, storiesFromFbData, mainFbGroup, type FbStory } from './fb-parse.js';
+import { FB_MAX_POST_AGE_DAYS } from '../config/facebook.js';
 
 interface RawPost {
   href: string | null;
   text: string;
   img: string | null;
+  /** Testo della data del post (`aria-labelledby`: «3 ore fa»), dove c'è. Solo i post. */
+  date?: string | null;
 }
 
 /**
@@ -19,13 +22,14 @@ interface RawPost {
  * hanno `role="article"`, che resta solo sui commenti. Il vecchio estrattore leggeva quindi solo
  * commenti (46 elementi su 47 in archivio). Ora:
  * - post: testo da `[data-ad-rendering-role="story_message"]`, autore da `profile_name`, id dal
- *   link della data (`/groups/<g>/posts/<id>/`, scritto da FB al passaggio del mouse, vedi
- *   `revealPermalinks`) o dalle foto (`set=pcb.<id>`);
+ *   link della data (`/groups/<g>/posts/<id>/`) o dalle foto (`set=pcb.<id>`). Dal 03/12 i post
+ *   vengono soprattutto dai dati della pagina (`storiesFromFbData`): il DOM ne lascia ~40 per
+ *   gruppo senza id e tronca il testo; qui resta come riserva;
  * - commenti: come prima, perché alcuni commenti SONO offerte; il link porta `comment_id`.
  */
 async function extractPosts(page: Page): Promise<RawPost[]> {
   return page.evaluate(() => {
-    const out: { href: string | null; text: string; img: string | null }[] = [];
+    const out: { href: string | null; text: string; img: string | null; date?: string | null }[] = [];
     const feed = document.querySelector('div[role="feed"]');
     if (!feed) return out;
     const groupId = location.pathname.match(/\/groups\/([^/]+)/)?.[1] ?? null;
@@ -50,7 +54,19 @@ async function extractPosts(page: Page): Promise<RawPost[]> {
         const name = (author as HTMLElement | undefined)?.innerText?.trim().split('\n')[0] ?? '';
         const text = (story as HTMLElement).innerText?.trim() ?? '';
         const img = (Array.from(item.querySelectorAll('img[src*="scontent"]')) as HTMLImageElement[]).find((i) => !i.closest('div[role="article"]'))?.src ?? null;
-        if (text) out.push({ href, text: name ? `${name} · post\n${text}` : text, img });
+        // La data: il link dell'orario ha `aria-labelledby` verso un testo come «3 ore fa» (visto il
+        // 03/12), già nella pagina senza passarci sopra. Il primo link del post che ne ha uno con cifre.
+        // Serve solo ai post che i dati della pagina non hanno.
+        let date: string | null = null;
+        for (const an of Array.from(item.querySelectorAll('a[aria-labelledby]'))) {
+          if (an.closest('div[role="article"]')) continue;
+          const label = document.getElementById(an.getAttribute('aria-labelledby') || '')?.textContent?.trim() ?? '';
+          if (label && label.length < 60 && (/\d/.test(label) || /^(ieri|yesterday)\b/i.test(label))) {
+            date = label;
+            break;
+          }
+        }
+        if (text) out.push({ href, text: name ? `${name} · post\n${text}` : text, img, date });
       }
       for (const a of comments) {
         const text = (a as HTMLElement).innerText?.trim() ?? '';
@@ -70,25 +86,8 @@ async function extractPosts(page: Page): Promise<RawPost[]> {
   });
 }
 
-/**
- * FB scrive il permalink di un post (il link della data, `href="?__cft__…"`) solo quando ci passa
- * sopra il mouse. Solo `hover`, mai clic: si legge, non si interagisce. Senza permalink e senza
- * foto un post non ha id e si perde, quindi si fa per i post visibili che ancora non lo hanno.
- */
-async function revealPermalinks(page: Page): Promise<void> {
-  if (typeof (page as { locator?: unknown }).locator !== 'function') return; // pagine finte nei test
-  try {
-    const links = await page
-      .locator('div[role="feed"] > div:has([aria-posinset]):not(:has(a[href*="/posts/"]:not([href*="comment_id"]))):not(:has(a[href*="set=pcb."])) a[href^="?"]')
-      .elementHandles();
-    for (const link of links.slice(0, 40)) {
-      if (await link.evaluate((el) => !!(el as Element).closest('div[role="article"]'))) continue;
-      await link.hover({ timeout: 1500 }).catch(() => {});
-    }
-  } catch {
-    // Facoltativo: senza, i post con foto hanno comunque l'id.
-  }
-}
+/** Prime parole di un testo, per riconoscere lo stesso post letto dal DOM e dai dati. */
+const textKey = (t: string) => stripFbChrome(t).replace(/^[^\n]* · post\n/, '').replace(/\s+/g, ' ').trim().slice(0, 40).toLowerCase();
 
 /** Apre ogni gruppo (ordine cronologico), scrolla, estrae i post come Listing normalizzati. */
 export async function scrapeGroups(
@@ -106,6 +105,22 @@ export async function scrapeGroups(
       if (isBrowserClosed(e)) throw new BrowserClosedError();
       throw e;
     }
+    // I post dai dati che la pagina carica comunque (GraphQL, scorrendo): id, data e testo intero
+    // per ogni post, senza passare il mouse né cliccare. Il DOM resta per i commenti e come riserva.
+    const stories = new Map<string, FbStory>();
+    const pending: Promise<void>[] = [];
+    const addData = (body: string) => {
+      for (const s of storiesFromFbData(body)) {
+        const prev = stories.get(s.id);
+        if (!prev || (!prev.text && s.text)) stories.set(s.id, s);
+      }
+    };
+    if (typeof (page as { on?: unknown }).on === 'function') {
+      page.on('response', (r) => {
+        if (!r.url().includes('/api/graphql')) return;
+        pending.push(r.text().then(addData, () => {}));
+      });
+    }
     try {
       const url = g.url.replace(/\/?$/, '/') + '?sorting_setting=CHRONOLOGICAL';
       await gotoResilient(page, url);
@@ -121,12 +136,13 @@ export async function scrapeGroups(
         }
         throw e;
       }
+      // I primi post arrivano dentro l'HTML (`<script type="application/json">`), non via GraphQL.
+      if (typeof (page as { content?: unknown }).content === 'function') addData(await page.content().catch(() => ''));
       // FB VIRTUALIZZA il feed: gli article fuori schermo vengono rimossi dal DOM. Estraendo una
       // sola volta a fine scroll se ne vedono ~4. Quindi estrai DOPO OGNI scroll e accumula.
       const raw = new Map<string, RawPost>();
       let revision = 0;
       const collect = async () => {
-        await revealPermalinks(page);
         for (const found of await extractPosts(page)) {
           // Via i parametri di tracciamento di FB: lunghi, cambiano a ogni visita.
           const p = { ...found, href: found.href?.replace(/[?&]__cft__.*$/, '').replace(/[?&]__tn__.*$/, '') ?? null };
@@ -141,8 +157,9 @@ export async function scrapeGroups(
             const preferNew = isListing !== wasListing ? isListing : p.text.length > previous.text.length;
             const text = preferNew ? p.text : previous.text;
             const img = p.img ?? previous.img;
-            if (text !== previous.text || img !== previous.img) {
-              raw.set(k, { ...previous, text, img });
+            const date = p.date ?? previous.date ?? null;
+            if (text !== previous.text || img !== previous.img || date !== (previous.date ?? null)) {
+              raw.set(k, { ...previous, text, img, date });
               revision++;
             }
           }
@@ -154,14 +171,53 @@ export async function scrapeGroups(
         await autoScroll(page);
         await settleFacebookContent(page, collect);
       }
-      const seen = new Set<string>();
+      await Promise.allSettled(pending);
+      // I post dai dati, solo del gruppo aperto (FB mescola post suggeriti di altri gruppi).
+      const pageSlug = g.url.match(/\/groups\/([^/?#]+)/)?.[1] ?? null;
+      const group = mainFbGroup([...stories.values()], pageSlug);
+      const fromData = [...stories.values()].filter((s) => s.group === group && s.text.trim());
+      const dataIds = new Set(fromData.map((s) => s.id));
+      const dataTexts = new Set(fromData.map((s) => textKey(s.text)));
+      // `parentAt`: per un commento, la data del suo post. Serve solo al filtro dei giorni: i
+      // commenti dei post vecchi («Ma siete seri?» sotto un bilocale di settembre) non passano.
+      const posts: (RawPost & { postedAt: string | null; parentAt?: string | null })[] = [];
+      const dataDate = new Map(fromData.map((s) => [s.id, s.time ? new Date(s.time * 1000).toISOString() : null]));
+      for (const s of fromData) {
+        const dom = raw.get(s.id);
+        posts.push({
+          href: `https://www.facebook.com/groups/${pageSlug ?? s.group}/posts/${s.id}/`,
+          text: s.author ? `${s.author} · post\n${s.text}` : s.text,
+          img: s.img ?? dom?.img ?? null,
+          postedAt: s.time ? new Date(s.time * 1000).toISOString() : parseFbDate(dom?.date),
+        });
+      }
+      // Dal DOM: i commenti, e i post che i dati non avevano (non dovrebbe capitare, ma non si perdono).
       let noId = 0;
-      for (const p of raw.values()) {
+      for (const [k, p] of raw) {
+        if (dataIds.has(k)) continue;
         const id = fbItemId(p.href);
+        if (!id && dataTexts.has(textKey(p.text))) continue; // è un post già preso dai dati
         if (!id) noId++;
+        const parent = id?.includes('_c') ? id.split('_c')[0]! : null;
+        posts.push({ ...p, postedAt: parseFbDate(p.date), parentAt: parent ? dataDate.get(parent) ?? null : null });
+      }
+      const seen = new Set<string>();
+      let old = 0;
+      let dated = 0;
+      const cutoff = Date.now() - FB_MAX_POST_AGE_DAYS * 86_400_000;
+      for (const p of posts) {
+        const id = fbItemId(p.href);
         if (!id || seen.has(id)) continue;
         const clean = stripFbChrome(p.text);
         if (!looksLikeListing(clean)) continue; // scarta commenti/chrome/non-offerte, tiene le offerte (anche nei commenti)
+        const postedAt = p.postedAt;
+        if (postedAt) dated++;
+        // Più vecchio del limite: la casa di solito è già presa, e l'AI costerebbe per niente.
+        const age = postedAt ?? p.parentAt ?? null;
+        if (age && Date.parse(age) < cutoff) {
+          old++;
+          continue;
+        }
         seen.add(id);
         out.push({
           source: 'fb-group',
@@ -173,9 +229,10 @@ export async function scrapeGroups(
           zone: null,
           desc: `[${g.name} · ${g.city}] ${cleanText(clean)}`,
           thumb: p.img,
+          ...(postedAt ? { postedAt } : {}),
         });
       }
-      console.log(`[fb-group] ${g.name}: ${raw.size} elementi · ${seen.size} offerte con id · ${noId} senza id`);
+      console.log(`[fb-group] ${g.name}: ${raw.size} elementi · ${fromData.length} post dai dati · ${seen.size} offerte con id · ${noId} senza id · ${dated} con data · ${old} oltre ${FB_MAX_POST_AGE_DAYS} giorni`);
     } catch (e) {
       if (isBrowserClosed(e)) throw new BrowserClosedError();
       console.error(`[fb-group] ${g.name} ERRORE:`, (e as Error).message);

@@ -2,6 +2,7 @@ import type { Listing, AiScore, ListingFields, GeoPoint, ContactType } from './t
 import { dedupKey } from './state.js';
 import { writeJsonAtomic, readJsonResilient } from './atomic.js';
 import { acquireStoreLock } from './store-lock.js';
+import type { WalkInfo } from './walk.js';
 
 export type ListingStatus = 'new' | 'favorite' | 'dismissed' | 'contacted';
 
@@ -22,6 +23,8 @@ export interface StoredListing {
   city?: string | null;
   /** Posizione, se nota. */
   geo?: GeoPoint | null;
+  /** Percorso a piedi fino al riferimento della città (`core/walk.ts`), solo con via o civico. */
+  walk?: WalkInfo | null;
   /**
    * Scarto deciso da una regola del profilo, non dall'utente. Finché c'è, le regole possono
    * rimettere l'annuncio fra i nuovi se il profilo cambia; una scelta manuale lo cancella.
@@ -43,6 +46,11 @@ export interface StoredListing {
    */
   scoredContact?: ContactType | null;
   /**
+   * I minuti a piedi che l'AI conosceva quando ha dato il voto (`null` = nessuno). Se poi arriva il
+   * percorso vero, il voto va rifatto: senza, l'AI stimava da sola («1,5-2 km, 20-25 min» per 14 min).
+   */
+  scoredWalkMin?: number | null;
+  /**
    * Quando l'utente (UI o agente) ha scelto lo stato a mano. Da lì le regole non toccano più
    * l'annuncio, nemmeno se lo stato scelto è «nuovo»: rimetterlo fra i nuovi è una scelta.
    */
@@ -55,7 +63,7 @@ export interface AutoDecision {
   at: string; // ISO
 }
 
-type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'photos' | 'notified' | 'channel' | 'city' | 'geo' | 'scoredContact'>>;
+type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'photos' | 'notified' | 'channel' | 'city' | 'geo' | 'scoredContact' | 'scoredWalkMin'>>;
 
 const DEFAULT_PATH = 'state/listings.json';
 
@@ -171,6 +179,10 @@ export class ListingStore {
     if (prev?.manualAt) rec.manualAt = prev.manualAt;
     if (patch.scoredContact !== undefined) rec.scoredContact = patch.scoredContact;
     else if (prev && 'scoredContact' in prev) rec.scoredContact = prev.scoredContact;
+    // I minuti a piedi restano: senza, ogni scansione li ricalcolava (dalla cache, ma per niente).
+    if (prev?.walk) rec.walk = prev.walk;
+    if (patch.scoredWalkMin !== undefined) rec.scoredWalkMin = patch.scoredWalkMin;
+    else if (prev && 'scoredWalkMin' in prev) rec.scoredWalkMin = prev.scoredWalkMin;
     this.items[key] = rec;
     return rec;
   }

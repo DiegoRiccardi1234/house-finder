@@ -32,6 +32,67 @@ export function fbItemId(href: string | null | undefined): string | null {
   return comment ? `${post}_c${comment}` : post;
 }
 
+const MONTHS_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+const MONTHS_EN = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+const UNIT_MS: Record<string, number> = { s: 1000, min: 60_000, h: 3_600_000, g: 86_400_000, w: 7 * 86_400_000, m: 30 * 86_400_000, a: 365 * 86_400_000 };
+/** «3 ore fa», «2 giorni fa», «1 sett», «5 h», «3 weeks ago», «4d»: unità ricondotte a s/min/h/g/w/m/a. */
+const REL = /^(?:circa\s+)?(\d+|un|una|un')\s*(secondi|secondo|sec|s|minuti|minuto|min|ore|ora|h|giorni|giorno|gg|g|settimane|settimana|sett|w|mesi|mese|anni|anno|a|seconds?|minutes?|hours?|hr|days?|d|weeks?|months?|mo|years?|y)\b\.?(?:\s*(?:fa|ago))?$/;
+const unitOf = (u: string): string | null => {
+  if (/^(secondi|secondo|sec|s|seconds?)$/.test(u)) return 's';
+  if (/^(minuti|minuto|min|minutes?)$/.test(u)) return 'min';
+  if (/^(ore|ora|h|hours?|hr)$/.test(u)) return 'h';
+  if (/^(giorni|giorno|gg|g|days?|d)$/.test(u)) return 'g';
+  if (/^(settimane|settimana|sett|w|weeks?)$/.test(u)) return 'w';
+  if (/^(mesi|mese|months?|mo)$/.test(u)) return 'm';
+  if (/^(anni|anno|a|years?|y)$/.test(u)) return 'a';
+  return null;
+};
+
+/**
+ * La data di un post FB. Due forme, viste dal vivo il 03/12:
+ * - relativa, nel testo che il link dell'orario indica con `aria-labelledby` («3 ore fa», «2 giorni
+ *   fa», «ieri»): c'è nella pagina senza passarci sopra;
+ * - estesa, nel tooltip dell'orario («Giovedì 3 dicembre 2026 alle ore 13:18»), anche senza anno (si
+ *   prende quello che la mette nel passato) e in inglese.
+ * Ora locale del PC. `null` se il testo non è una data.
+ */
+export function parseFbDate(text: string | null | undefined, now: Date = new Date()): string | null {
+  const t = (text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (/^(ieri|yesterday)\b/.test(t)) return new Date(now.getTime() - 86_400_000).toISOString();
+  if (/^(adesso|ora|proprio ora|just now|now)$/.test(t)) return now.toISOString();
+  const rel = t.match(REL);
+  if (rel) {
+    const n = /^\d+$/.test(rel[1]!) ? Number(rel[1]) : 1;
+    const unit = unitOf(rel[2]!);
+    if (unit) return new Date(now.getTime() - n * UNIT_MS[unit]!).toISOString();
+  }
+  let day: number | null = null;
+  let month = -1;
+  let year: number | null = null;
+  const it = t.match(/(\d{1,2}) (gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)(?: (\d{4}))?/);
+  const en = t.match(/(january|february|march|april|may|june|july|august|september|october|november|december) (\d{1,2})(?:, (\d{4}))?/);
+  if (it) {
+    day = Number(it[1]);
+    month = MONTHS_IT.indexOf(it[2]!);
+    year = it[3] ? Number(it[3]) : null;
+  } else if (en) {
+    day = Number(en[2]);
+    month = MONTHS_EN.indexOf(en[1]!);
+    year = en[3] ? Number(en[3]) : null;
+  }
+  if (day == null || month < 0 || day < 1 || day > 31) return null;
+  const hm = t.match(/(\d{1,2})[:.](\d{2})\s*(am|pm)?/);
+  let h = hm ? Number(hm[1]) : 12;
+  const mi = hm ? Number(hm[2]) : 0;
+  if (hm?.[3] === 'pm' && h < 12) h += 12;
+  if (hm?.[3] === 'am' && h === 12) h = 0;
+  const build = (y: number) => new Date(y, month, day!, h, mi);
+  let d = build(year ?? now.getFullYear());
+  if (year == null && d.getTime() > now.getTime() + 86_400_000) d = build(now.getFullYear() - 1);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
 /** Estrae l'id di un item da un link Marketplace. */
 export function parseMarketplaceId(href: string | null | undefined): string | null {
   if (!href) return null;
@@ -44,14 +105,19 @@ export function parseMarketplaceId(href: string | null | undefined): string | nu
  * Ancorato a €/euro per evitare falsi positivi (mq, anni, civici).
  * Migliaia solo col punto ("1.200"): con lo spazio o l'a capo il numero dopo si attaccava al
  * prezzo ("€650\n2 camere" diventava 6502, "piano 2 450€" diventava 2450).
+ *
+ * Lo spazio fra numero e € può essere non separabile: il Marketplace scrive `600 €` (visto
+ * dal vivo il 03/12), e prima tutti i suoi prezzi uscivano nulli. Vale il primo importo
+ * plausibile, non il primo match: in «piano 1 €550» il primo è «1 €».
  */
 export function parsePrice(text: string | null | undefined): number | null {
   if (!text) return null;
-  const m = text.match(/€[ \t]*(\d{1,3}(?:\.\d{3})+|\d{1,5})(?![\d.]\d)|(?<![\d.,])(\d{1,3}(?:\.\d{3})+|\d{1,5})(?:,\d{1,2})?[ \t]*(?:€|euro\b|eur\b)/i);
-  if (!m) return null;
-  const digits = (m[1] ?? m[2] ?? '').replace(/[^\d]/g, '');
-  const n = Number(digits);
-  return Number.isFinite(n) && n >= 100 && n <= 10000 ? n : null;
+  const re = /€[ \t  ]*(\d{1,3}(?:\.\d{3})+|\d{1,5})(?![\d.]\d)|(?<![\d.,])(\d{1,3}(?:\.\d{3})+|\d{1,5})(?:,\d{1,2})?[ \t  ]*(?=€|euro\b|eur\b)/gi; // € non consumato: «1 €550» deve poter ripartire da «€550»
+  for (const m of text.matchAll(re)) {
+    const n = Number((m[1] ?? m[2] ?? '').replace(/[^\d]/g, ''));
+    if (Number.isFinite(n) && n >= 100 && n <= 10000) return n;
+  }
+  return null;
 }
 
 /** Prima riga non vuota, troncata: fa da "titolo" per un post senza titolo. */
@@ -146,4 +212,115 @@ export function isShortTerm(text: string): boolean {
   return /a\s*notte|al\s*giorno|giornalier|\/\s*(notte|giorno)|affitt[oi]?\s*brev|breve\s*period|weekend|vacanz/i.test(
     text || '',
   );
+}
+
+/** Un post di gruppo letto dai dati che la pagina di FB carica (GraphQL), non dal DOM. */
+export interface FbStory {
+  /** `post_id`: lo stesso numero di `set=pcb.<id>` e di `/posts/<id>/`. */
+  id: string;
+  /** Gruppo del post, dall'url (`/groups/<g>/posts/<id>/`): numerico o lo slug. */
+  group: string | null;
+  text: string;
+  author: string | null;
+  /** `creation_time`, secondi Unix. */
+  time: number | null;
+  img: string | null;
+}
+
+/** I documenti JSON di una pagina FB (`<script type="application/json">`) o di una risposta GraphQL (uno per riga). */
+function fbJsonDocs(raw: string): unknown[] {
+  const docs: unknown[] = [];
+  const parse = (s: string) => {
+    try {
+      docs.push(JSON.parse(s));
+    } catch {
+      // non è JSON (o è troncato): si salta
+    }
+  };
+  for (const m of raw.matchAll(/<script type="application\/json"[^>]*>([\s\S]*?)<\/script>/g)) parse(m[1]!);
+  for (const line of raw.split('\n')) if (line.startsWith('{')) parse(line);
+  return docs;
+}
+
+/** Visita in ampiezza (il dato del post sta più in alto di quello di un post condiviso), saltando le chiavi `skip`. */
+function findBfs<T>(root: unknown, skip: Set<string>, pick: (o: Record<string, unknown>) => T | null | undefined): T | null {
+  const queue: unknown[] = [root];
+  for (let i = 0; i < queue.length && i < 20_000; i++) {
+    const o = queue[i];
+    if (!o || typeof o !== 'object') continue;
+    if (Array.isArray(o)) {
+      queue.push(...o);
+      continue;
+    }
+    const rec = o as Record<string, unknown>;
+    const hit = pick(rec);
+    if (hit != null) return hit;
+    for (const [k, v] of Object.entries(rec)) if (v && typeof v === 'object' && !skip.has(k)) queue.push(v);
+  }
+  return null;
+}
+
+const SKIP_STORY = new Set(['feedback', 'comments', 'comment_list_renderer', 'interesting_top_level_comments']);
+const SKIP_NONE = new Set<string>();
+
+/**
+ * I post di gruppo contenuti nei dati di una pagina FB: l'HTML iniziale e le risposte GraphQL che
+ * la pagina carica scorrendo. Visto dal vivo il 03/12 su due gruppi: 22/22 e 25/25 post con id,
+ * data esatta, url, autore e testo intero (il DOM lo tronca a «Altro…» e un post su due non ha
+ * link). Solo gli oggetti `Story` del feed (`comet_sections`); i commenti (`feedback`) si saltano.
+ * Il gruppo va filtrato da chi chiama: FB mette nel feed anche post suggeriti di altri gruppi.
+ */
+export function storiesFromFbData(raw: string): FbStory[] {
+  const found = new Map<string, FbStory>();
+  const queue: unknown[] = fbJsonDocs(raw);
+  for (let i = 0; i < queue.length; i++) {
+    const o = queue[i];
+    if (!o || typeof o !== 'object') continue;
+    if (Array.isArray(o)) {
+      queue.push(...o);
+      continue;
+    }
+    const rec = o as Record<string, unknown>;
+    if (rec.__typename === 'Story' && typeof rec.post_id === 'string' && rec.comet_sections && !found.has(rec.post_id)) {
+      const id = rec.post_id;
+      const text = findBfs(rec, SKIP_STORY, (x) => {
+        const m = x.message as { text?: unknown } | undefined;
+        return m && typeof m.text === 'string' ? m.text : null;
+      });
+      const time = findBfs(rec, SKIP_STORY, (x) => (typeof x.creation_time === 'number' ? x.creation_time : null));
+      const group = findBfs(rec, SKIP_STORY, (x) => {
+        if (typeof x.url !== 'string') return null;
+        const m = x.url.match(/\/groups\/([^/?#]+)\/(?:posts|permalink)\/(\d+)/);
+        return m && m[2] === id ? m[1]! : null;
+      });
+      const author = findBfs(rec, SKIP_STORY, (x) => {
+        const a = Array.isArray(x.actors) ? (x.actors[0] as { name?: unknown } | undefined) : undefined;
+        return a && typeof a.name === 'string' ? a.name : null;
+      });
+      const img = findBfs(rec.attachments ?? null, SKIP_NONE, (x) => {
+        for (const k of ['image', 'photo_image', 'viewer_image']) {
+          const uri = (x[k] as { uri?: unknown } | undefined)?.uri;
+          if (typeof uri === 'string' && /scontent|fbcdn/.test(uri)) return uri;
+        }
+        return null;
+      });
+      found.set(id, { id, group, text: text ?? '', author, time, img });
+    }
+    for (const v of Object.values(rec)) if (v && typeof v === 'object') queue.push(v);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Il gruppo della pagina fra quelli delle storie: lo slug dell'indirizzo se c'è fra loro, altrimenti
+ * il più frequente (un gruppo con nome, `/groups/affittasiatorino/`, nei dati ha l'id numerico).
+ */
+export function mainFbGroup(stories: FbStory[], pageSlug: string | null): string | null {
+  const count = new Map<string, number>();
+  for (const s of stories) if (s.group) count.set(s.group, (count.get(s.group) ?? 0) + 1);
+  if (pageSlug && count.has(pageSlug)) return pageSlug;
+  let best: string | null = null;
+  let n = 0;
+  for (const [g, c] of count) if (c > n) [best, n] = [g, c];
+  return best;
 }

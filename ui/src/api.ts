@@ -80,9 +80,9 @@ function buildQuery(f: ListingFilters): string {
   if (f.aria) p.set('aria', '1');
   if (f.autonomo) p.set('autonomo', '1');
   if (f.days) p.set('days', f.days);
-  num('maxKm', f.maxKm);
+  num('maxWalk', f.maxWalk);
   if (f.inArea) p.set('inArea', '1');
-  if ((f.maxKm || f.inArea) && !f.withoutGeo) p.set('withoutGeo', '0');
+  if ((f.maxWalk || f.inArea) && !f.withoutGeo) p.set('withoutGeo', '0');
   p.set('sort', f.sort);
   const s = p.toString();
   return s ? `?${s}` : '';

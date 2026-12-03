@@ -33,8 +33,10 @@ export interface Listing {
   desc?: string | null; // testo libero (es. post Facebook) — dato in pasto al giudizio AI
   /** Posizione dichiarata dal portale stesso, se c'è (Immobiliare sempre, Subito a volte). */
   geo?: GeoPoint | null;
-  /** Chi pubblica, dichiarato dal portale (Subito): più affidabile del parere dell'AI. */
+  /** Chi pubblica, dichiarato dal portale (Subito, Immobiliare, Idealista): più affidabile del parere dell'AI. */
   advertiser?: { company: boolean; name: string | null } | null;
+  /** Quando è stato pubblicato, se la fonte lo dice (post FB: tooltip dell'orario). ISO. */
+  postedAt?: string | null;
 }
 
 /**

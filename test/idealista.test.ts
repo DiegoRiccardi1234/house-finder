@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapRaw, mapCards, type RawCard } from '../src/sources/idealista.js';
+import { mapRaw, mapCards, idealistaAdvertiser, type RawCard } from '../src/sources/idealista.js';
 
 test('idealista mapRaw: campi base + zona dal titolo', () => {
   const l = mapRaw({
@@ -65,4 +65,15 @@ test('idealista: pagina senza card leggibili non dichiara zero risultati verific
   assert.throws(() => mapCards([]), /pagina vuota non verificata/);
   assert.throws(() => mapCards([{ id: null, href: null, title: '', priceText: '', details: [], description: null, img: null }]), /nessuna card riconosciuta/);
   assert.equal(mapCards([{ id: '1', href: '/immobile/1/', title: 'Casa', priceText: '', details: [], description: null, img: null }]).length, 1);
+});
+
+test('idealista: chi pubblica dal logo della card e dalla pagina dell\'annuncio (visti il 03/12)', () => {
+  const base = { id: '37683346', href: '/immobile/37683346/', title: 'Bilocale in Via Tunisi, 131, Filadelfia, Torino', priceText: '650€/mese', details: [], description: null, img: null };
+  assert.deepEqual(mapRaw({ ...base, agency: 'Gabetti Santa Rita Mirafiori Nord Pozzo Strada' })?.advertiser, { company: true, name: 'Gabetti Santa Rita Mirafiori Nord Pozzo Strada' });
+  assert.equal(mapRaw(base)?.advertiser, null); // senza logo non si sa ancora
+  assert.deepEqual(idealistaAdvertiser('Privato Martina', 'Martina'), { company: false, name: 'Martina' });
+  assert.deepEqual(idealistaAdvertiser('Professionista Vendocasa San Salvario', 'Vendocasa San Salvario'), { company: true, name: 'Vendocasa San Salvario' });
+  assert.deepEqual(idealistaAdvertiser('Professionista ImmobiLei .', 'ImmobiLei .'), { company: true, name: 'ImmobiLei' });
+  assert.equal(idealistaAdvertiser(null, null), null);
+  assert.equal(idealistaAdvertiser('Inserzionista', 'Mario'), null); // etichetta mai vista: non si indovina
 });

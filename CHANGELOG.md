@@ -6,10 +6,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.10] - 2026-12-03
+
+### Added
+
+- Walking time to the reference point (e.g. the workplace): "14 min a piedi" on the card and on the
+  map, a "min a piedi" filter in place of the km one, and "Più vicini" sorts by walking minutes.
+  The route comes from the OpenStreetMap foot router (routing.openstreetmap.de), only for listings
+  with a street or house number, one request per second, at most 60 per scan, cached in
+  `state/walkcache.json`; minutes = metres / 80. Without a route the card shows an estimate from the
+  straight line (× 1.3), marked as such.
+- The AI scores with the real walking minutes ("A PIEDI: 14 min…" at the top of the listing) and is
+  told not to guess minutes or km when they are missing: it used to write "~2-2,5 km, al limite" for
+  a 14-minute walk. Visible listings scored before their minutes were known are scored again once
+  (at most 10 per scan, like the publisher changes of 1.9.9); on that listing the score went 78 → 90.
+- Facebook group posts are read from the data the group page already loads (the embedded JSON and
+  the GraphQL answers that arrive while scrolling) instead of the page layout: every post now has its
+  id, exact date, author, first photo and full text (the layout cut it at "Altro…"). On three groups
+  the posts without an id went from about 40 per group to 2-19 (comments), and one group gave 54 posts
+  instead of 16. Suggested posts from other groups are left out. Hovering the time link is no longer
+  needed and was removed. The page layout is still read for comments and as a fallback.
+- Posts older than 30 days are skipped (`FB_MAX_POST_AGE_DAYS`), and so are comments under them; a
+  post whose date is unknown is kept. "Affitti per Lavoratori TORINO" had 47 such posts out of 54. The
+  card says "pubblicato il dd/mm".
+- Idealista says who publishes: the agency logo on the result card, and "Privato" / "Professionista"
+  on the listing page for the ones that get opened.
+
+### Changed
+
+- Rules that need no AI (price and rooms declared by the source, portal position outside the area,
+  paid information services, a room in a shared flat) are applied before scoring: those listings no
+  longer cost an AI call. On the 2 December scan, 70 of 191 Facebook posts were rooms scored only to
+  be dismissed. A room is recognised from the post text only with explicit phrases ("posto letto",
+  "stanza singola", "in appartamento condiviso"), never when the title starts with a whole home.
+  On the 101 rooms in the archive the text alone recognises 96 (54 before this was widened with
+  "ho una camera doppia per 2 persone", "camera con bagno privato, cucina condivisa", "ultima
+  stanza", "stanza in un trilocale", "camere private", "Solo stanza" on Marketplace), and none of
+  the 389 whole homes.
+
 ### Fixed
 
 - A private Facebook group the account has not joined failed with "Timeout 15000ms exceeded". It
   now says so ("gruppo privato e non sei iscritto"); joining stays the user's choice.
+- Marketplace prices were always empty: Facebook puts a non-breaking space in "600 €".
+  Prices also skip a non-price like "piano 1 €550" (it was read as 1 €, then discarded).
+- A street the map does not know ("Via Rosario di Santa Fè, 27" is not in OpenStreetMap) left the
+  listing with no position at all, outside the area rule and the walking filter, with a score of 90.
+  The neighbourhood is used instead, as an approximate position, and the card no longer says
+  "l'annuncio non dice la via" but that the street was not found on the map.
 
 ## [1.9.9] - 2026-12-02
 

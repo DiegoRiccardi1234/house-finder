@@ -37,8 +37,60 @@ const NOT_A_ROOM = /indipendent|monolocal|bilocal|loft|mini ?appartament/i;
 const ROOM_WORD = /\bstanz[ae]|posto letto|\bcamera (singola|doppia|in)\b/i;
 const WHOLE_HOME_START =/^\s*(monolocal|bilocal|trilocal|quadrilocal|appartament|attico|loft|villa|casa indipendente|\d\s*locali)/i;
 
+// Nel testo libero, solo frasi che parlano di una stanza da sola. «Camera doppia» da sola no: la
+// descrizione di un appartamento intero la usa per dire com'è la camera da letto.
+const ROOM = '(?:stanz[ae]|camer[ae])';
+/**
+ * Frasi che dicono da sole «si affitta una stanza», anche se il testo nomina la casa intera in cui
+ * sta («stanza in un trilocale ristrutturato», «camere private in trilocale»).
+ */
+const ROOM_STRONG = new RegExp(
+  [
+    'posto\\s*letto',
+    'coinquilin',
+    `\\b${ROOM}\\s+private\\b`,
+    `\\bultim[ao]\\s+(?:\\S+\\s+)?(?:${ROOM}|singola)\\b`, // «ultima stanza», «ULTIMA CAMERA GRANDE»
+    `\\b${ROOM}\\s+(?:\\S+\\s+)?in\\s+(?:un[ao]?\\s+|l'\\s*)?(?:\\S+\\s+)?(?:appartament\\w*|alloggio|casa|trilocal\\w*|quadrilocal\\w*)\\b`,
+    `\\b${ROOM}\\s+(?:\\S+\\s+)?in\\s+condivisione`,
+    `\\b${ROOM}\\s+(?:singola|doppia|matrimoniale)?\\s*ad\\s+uso\\b`, // «camera matrimoniale ad uso singola»
+    `\\b${ROOM}\\s+(?:singola|doppia|matrimoniale)\\s+per\\s+(?:\\d|due|una)\\b`, // «camera doppia per 2 persone»
+    `\\d+\\s*(?:€|euro)\\s*a\\s+(?:stanza|camera|posto)\\b`,
+  ].join('|'),
+  'i',
+);
+/** Frasi da stanza che valgono solo se il testo non parla di una casa intera. */
+const ROOM_TEXT = new RegExp(
+  [
+    `\\bstanz[ae]\\s+(?:singol|doppi|matrimonial)`,
+    // «affitto/ho/si libera/propongo (dal 15 dicembre) una camera», «AFFITTASI 1 CAMERA», «libera singola»
+    // Le parole in mezzo non possono essere la casa: «affittasi appartamento con camera doppia» è una casa.
+    `\\b(?:affitt\\w*|offro|ho|avrei|abbiamo|propong\\w*|propone|liber[ao]|disponibil\\w*)\\s+(?:(?!appartament|casa|alloggio|monolocal|bilocal|trilocal|quadrilocal|attico)\\S+\\s+){0,4}?(?:${ROOM}|singola)\\b`,
+    '\\bsolo stanza\\b', // Marketplace: «1 camera da letto 1 bagno Solo stanza» (ma anche «Monolocale … Solo stanza»)
+    `\\b${ROOM}\\s+(?:\\S+\\s+)?(?:liber[ae]|disponibil\\w*)\\b`, // «STANZA LIBERA», «2 stanze disponibili»
+    `\\b${ROOM}\\s+con\\s+bagno\\s+privato`,
+    `\\b${ROOM}\\s+per\\s+affitto`,
+  ].join('|'),
+  'i',
+);
+// Condivisione della CASA, non del giardino: «bilocale con giardino condiviso» resta una casa intera.
+const SHARED_HOME = /posto\s*letto|coinquilin|(?:appartament\w*|casa|alloggio)[\s,]+(?:\w+[\s,]+)?condivis|cucina condivisa|bagno condiviso|spazi comuni condivis|in condivisione/i;
+const WHOLE_HOME_TEXT = /monolocal|bilocal|trilocal|quadrilocal|appartamento intero|intero appartamento|mini ?appartament|\bloft\b|indipendent/i;
+
+/**
+ * Il testo libero (post FB, descrizione) offre una stanza in casa d'altri? Serve quando l'AI non
+ * c'è ancora: così le stanze non costano una chiamata. Nel dubbio no: se il testo nomina una casa
+ * intera e non dice chiaramente che è condivisa, è una casa. Tarato il 03/12 sulle 101 stanze e
+ * sulle case intere dell'archivio di Diego: prende 90+ stanze, nessuna casa intera.
+ */
+export function textOffersRoom(text: string | null | undefined): boolean {
+  const t = (text ?? '').toLowerCase();
+  if (ROOM_STRONG.test(t)) return true;
+  if (!ROOM_TEXT.test(t)) return false;
+  return SHARED_HOME.test(t) || !WHOLE_HOME_TEXT.test(t);
+}
+
 /** La tipologia descrive una stanza in casa d'altri, non una casa intera? */
-export function isRoomOffer(tipologia: string | null | undefined, title = ''): boolean {
+export function isRoomOffer(tipologia: string | null | undefined, title = '', text = ''): boolean {
   const t = (tipologia ?? '').toLowerCase();
   if (t) {
     // «bilocale con giardino condiviso», «trilocale ideale per condivisione»: è una casa intera.
@@ -46,8 +98,14 @@ export function isRoomOffer(tipologia: string | null | undefined, title = ''): b
     if (SHARED.test(t)) return ROOM_WORD.test(t) || !WHOLE_HOME_START.test(t);
     return ROOM_START.test(t) && !NOT_A_ROOM.test(t);
   }
-  // Senza tipologia dall'AI si guarda solo l'inizio del titolo, come `matches()` per gli scraper.
-  return /^\s*(?:(?:affittasi|affitto|offro)\s+)?(?:stanza|camera|posto letto)\b/i.test(title) && !NOT_A_ROOM.test(title);
+  // Senza tipologia dall'AI: l'inizio del titolo, come `matches()` per gli scraper, poi il testo.
+  if (/^\s*(?:(?:affittasi|affitto|offro)\s+)?(?:stanz[ae]|camer[ae]|posto letto)\b/i.test(title) && !/^\s*camer[ae] da letto/i.test(title) && !NOT_A_ROOM.test(title)) return true;
+  // Via «[gruppo · città] Autore · post»: il nome dell'autore («Coinquilino - Stanze e case») non è l'offerta.
+  const all = `${title}\n${text.replace(/^\[[^\]]*\]\s*(?:[^\n]{0,80}?·\s*post\s+)?/, '')}`;
+  // «Appartamento con due camere…»: un titolo che inizia con una casa intera vince, salvo condivisione esplicita.
+  // Una frase forte vince lo stesso: «APPARTAMENTO RISTRUTTURATO CON CAMERE PRIVATE».
+  if (/^\s*(?:(?:affittasi|affitto|offro)\s+)?(?:monolocal|bilocal|trilocal|quadrilocal|appartament|attico|loft|villa|casa)/i.test(title) && !SHARED_HOME.test(all) && !ROOM_STRONG.test(all.toLowerCase())) return false;
+  return textOffersRoom(all);
 }
 
 const wantsRooms = (s: SearchRow): boolean =>
@@ -127,7 +185,7 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
     return { rule: 'tipo', reason: `${tipologia}: non è un affitto per viverci` };
   }
 
-  if (!searches.some(acceptsShared) && isRoomOffer(tipologia, rec.listing.title)) {
+  if (!searches.some(acceptsShared) && isRoomOffer(tipologia, rec.listing.title, rec.listing.desc ?? '')) {
     return { rule: 'stanza', reason: 'stanza in casa condivisa: cerchi una casa intera' };
   }
 
