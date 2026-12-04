@@ -44,7 +44,11 @@ const Item = z.object({
   // buttava, e un "solo studenti" restava senza conflitto (visto su C il 26/11).
   conflitto_inquilino: z.union([z.string(), z.boolean()]).nullable().optional().catch(null),
   motivo_conflitto: z.string().nullable().optional().catch(null),
-  score: z.number().finite().min(0).max(100),
+  // "5" scritto come testo vale 5; null, vuoto o "n.d." restano da valutare (mai uno zero inventato).
+  score: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v),
+    z.number().finite().min(0).max(100),
+  ),
   verdict: z.string().catch(''),
   pros: z.array(z.string()).catch([]),
   cons: z.array(z.string()).catch([]),
@@ -213,16 +217,30 @@ async function callModel(ref: ModelRef, listings: Listing[]): Promise<Map<string
  * Parsa la risposta (eventualmente "sporca") del modello in una mappa id→ScoreResult.
  * Tollerante: estrae il primo blocco JSON, scarta gli item malformati uno a uno. Esportata per i test.
  */
-export function parseScoreResponse(content: string, expectedIds?: ReadonlySet<string>): Map<string, ScoreResult> {
+export function parseScoreResponse(
+  content: string,
+  expectedIds?: ReadonlySet<string>,
+  rejected?: Map<string, string>,
+): Map<string, ScoreResult> {
   const parsed = Batch.parse(extractJson(content));
   const map = new Map<string, ScoreResult>();
   const seen = new Set<string>();
   for (const raw of parsed.scores) {
     const r = Item.safeParse(raw);
-    if (!r.success || !r.data.id || (expectedIds && !expectedIds.has(r.data.id))) continue;
+    if (!r.success) {
+      // Chi c'era ma è stato rifiutato, e perché: senza, un annuncio "mancante" non si sa se il
+      // modello l'ha saltato o l'ha scritto male (visto su C il 04/12: 2/6 valutati, causa ignota).
+      const id = (raw as { id?: unknown } | null)?.id;
+      if (rejected && typeof id === 'string') {
+        rejected.set(id, r.error.issues.map((i) => `${i.path.join('.') || 'item'}: ${i.message}`).slice(0, 2).join('; '));
+      }
+      continue;
+    }
+    if (!r.data.id || (expectedIds && !expectedIds.has(r.data.id))) continue;
     const id = r.data.id;
     if (seen.has(id)) {
       map.delete(id); // ID ambiguo: rivalutalo anziché scegliere uno dei duplicati.
+      rejected?.set(id, 'id ripetuto nella risposta');
       continue;
     }
     seen.add(id);
@@ -297,6 +315,37 @@ export interface ScoreOptions {
   resetPenalties?: boolean;
 }
 
+/**
+ * Un gruppo sulla connessione scelta per il task (es. Claude Code). Gli annunci che mancano nella
+ * risposta si richiedono **una volta** a parte, come fa la catena API passando al modello dopo:
+ * il 04/12 una risposta valida ne conteneva 2 su 6, e gli altri 4 sarebbero rimasti senza voto fino
+ * alla scansione successiva. Nel log il motivo di ognuno: assente o rifiutato (e perché).
+ */
+async function scoreViaConnection(chunk: Listing[], log: LogFn): Promise<Map<string, ScoreResult>> {
+  const out = new Map<string, ScoreResult>();
+  let pending = chunk;
+  for (let attempt = 1; attempt <= 2 && pending.length; attempt++) {
+    const rejected = new Map<string, string>();
+    try {
+      const reply = await taskChat('scoring', { model: '', json: true,
+        schema: z.object({ scores: z.array(z.unknown()) }),
+        messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: buildPrompt(pending) }] });
+      const results = parseScoreResponse(reply.text, new Set(pending.map(dedupKey)), rejected);
+      for (const [key, value] of results) out.set(key, value);
+    } catch (e) {
+      log(`connessione non disponibile o risposta non valida (${(e as Error).message.slice(0, 120)})`);
+    }
+    const missing = pending.filter((l) => !out.has(dedupKey(l)));
+    if (missing.length) {
+      const why = missing.map((l) => `${dedupKey(l)} ${rejected.get(dedupKey(l)) ?? 'assente dalla risposta'}`);
+      const next = attempt === 1 ? ' → li richiedo a parte' : '; lasciati da valutare alla prossima scansione';
+      log(`${missing.length}/${pending.length} senza voto: ${why.join(' · ').slice(0, 400)}${next}`);
+    }
+    pending = missing;
+  }
+  return out;
+}
+
 export async function scoreBatch(
   listings: Listing[],
   log: LogFn = () => {},
@@ -313,16 +362,9 @@ export async function scoreBatch(
       const chunk = listings.slice(i, i + CHUNK);
       if (hasExplicitRoute('scoring')) {
         log(`[ai] valuto gruppo ${idx}/${nChunks} (${chunk.length} annunci) — connessione del task`);
-        try {
-          const reply = await taskChat('scoring', { model: '', json: true,
-            schema: z.object({ scores: z.array(z.unknown()) }),
-            messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: buildPrompt(chunk) }] });
-          const results = parseScoreResponse(reply.text, new Set(chunk.map(dedupKey)));
-          for (const [key, value] of results) out.set(key, value);
-          log(`[ai] gruppo ${idx}/${nChunks}: ${results.size}/${chunk.length} valutati`);
-        } catch {
-          log(`[ai] gruppo ${idx}/${nChunks}: connessione non disponibile o risposta non valida; annunci lasciati da valutare`);
-        }
+        const m = await scoreViaConnection(chunk, (msg) => log(`[ai] gruppo ${idx}/${nChunks}: ${msg}`));
+        for (const [k, v] of m) out.set(k, v);
+        log(`[ai] gruppo ${idx}/${nChunks}: ${m.size}/${chunk.length} valutati`);
         continue;
       }
       // Catena ricalcolata per chunk: riflette le penalità accumulate (health via cache, no rifetch).

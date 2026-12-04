@@ -163,6 +163,63 @@ test('servizio a pagamento riconosciuto dal nome: un annuncio senza le solite fr
   assert.equal(checkRules(by('5', 'INQUILINO DIRETTO', true, 'Monolocale arredato'), profile()), null);
 });
 
+test('stessa casa su due portali: ne resta una, l\'altra è un doppione col link (via Tunisi 131, 04/12)', () => {
+  const on = (source: string, id: string, f: Partial<ListingFields>, over: Partial<StoredListing> = {}, score = 80) => rec({
+    key: `${source}:${id}`,
+    listing: { source, id, url: `https://www.${source}.it/${id}`, title: 'Bilocale', price: f.prezzo ?? 700 },
+    ai: { score, verdict: '', pros: [], cons: [], worthVisit: false },
+    ...over,
+  }, { locali: 2, m2: 55, prezzo: 700, contatto: 'agenzia', ...f });
+  const geo = { lat: 45.0351, lng: 7.65457, precision: 'street' as const, source: 'geocode' as const };
+
+  // Via Tunisi: stessa via (una col civico, l'altra senza), stessi prezzo/locali/m². Resta il voto più alto.
+  const subito = on('subito', '1', { indirizzo: 'via Tunisi' }, { geo }, 92);
+  const idealista = on('idealista', '2', { indirizzo: 'Via Tunisi, 131' }, { geo }, 86);
+  applyRules([subito, idealista], profile(), NOW);
+  assert.equal(subito.status, 'new');
+  assert.equal(idealista.auto?.rule, 'doppione');
+  assert.match(idealista.auto!.reason, /è già in lista su Subito/);
+  assert.deepEqual(subito.alsoIn, ['https://www.idealista.it/2']);
+
+  // Via scritta diversa («Rismondo» / «Francesco Rismondo») ma stesso punto: è lei.
+  const a = on('subito', '3', { indirizzo: 'via Rismondo', m2: 60, prezzo: 500 }, { geo });
+  const b = on('idealista', '4', { indirizzo: 'Via Francesco Rismondo', m2: 60, prezzo: 500 }, { geo: { ...geo, lng: 7.6546 } });
+  applyRules([a, b], profile(), NOW);
+  assert.equal([a, b].filter((r) => r.status === 'new').length, 1);
+
+  // Via Caboto: m² 25 contro 20 → case diverse, restano entrambe. Idem senza m², o con civici diversi.
+  for (const [fa, fb] of [
+    [{ indirizzo: 'via Caboto', locali: 1, m2: 25 }, { indirizzo: 'via Caboto', locali: 1, m2: 20 }],
+    [{ indirizzo: 'via Tunisi', m2: null }, { indirizzo: 'via Tunisi', m2: 55 }],
+    [{ indirizzo: 'via Tunisi 131' }, { indirizzo: 'via Tunisi 7' }],
+  ] as Partial<ListingFields>[][]) {
+    const x = on('subito', '5', fa!), y = on('immobiliare', '6', fb!);
+    applyRules([x, y], profile(), NOW);
+    assert.deepEqual([x.status, y.status], ['new', 'new'], JSON.stringify([fa, fb]));
+  }
+
+  // Lo stesso portale due volte non è un doppione fra portali (due alloggi uguali nello stesso stabile).
+  const s1 = on('subito', '7', { indirizzo: 'via Tunisi' }), s2 = on('subito', '8', { indirizzo: 'via Tunisi' });
+  applyRules([s1, s2], profile(), NOW);
+  assert.deepEqual([s1.status, s2.status], ['new', 'new']);
+
+  // Il privato vince sull'agenzia anche con voto più basso.
+  const ag = on('immobiliare', '9', { indirizzo: 'via Tunisi' }, {}, 90);
+  const pr = on('subito', '10', { indirizzo: 'via Tunisi', contatto: 'privato' }, {}, 70);
+  applyRules([ag, pr], profile(), NOW);
+  assert.equal(pr.status, 'new');
+  assert.equal(ag.auto?.rule, 'doppione');
+
+  // Scartata a mano su un portale: la copia sull'altro non ricompare fra i nuovi.
+  const mine = on('subito', '11', { indirizzo: 'via Tunisi' }, { status: 'dismissed', manualAt: NOW });
+  const other = on('idealista', '12', { indirizzo: 'via Tunisi' });
+  applyRules([mine, other], profile(), NOW);
+  assert.equal(mine.status, 'dismissed');
+  assert.equal(other.auto?.rule, 'doppione');
+  assert.match(other.auto!.reason, /l'hai già scartata su Subito/);
+  assert.equal(mine.alsoIn, undefined);
+});
+
 test('prezzo oltre il tetto: scartato; prezzo ignoto: tenuto', () => {
   const caro = rec({ listing: { source: 'x', id: '1', url: 'u', title: 't', price: 820 } });
   assert.match(checkRules(caro, profile())!.reason, /820 €: oltre il tetto di 700/);

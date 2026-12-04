@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.13] - 2026-12-04
+
+### Added
+
+- The same home on two portals appears once. The same agency often publishes a flat on Subito and
+  Idealista (or Immobiliare): on the real archive, via Tunisi 131 was the first and the second
+  candidate. When price (±5%), rooms and size (±10%) all match, and the street is the same (house
+  numbers not in conflict) or two precise positions are within 80 m, one listing stays and the others
+  are marked "doppione", reversible and with the reason. The one kept is your own choice first, then
+  the private owner over an agency, then the higher score. Its card links the copies by portal name
+  ("Pubblicato anche: Idealista"). A missing figure means "not the same home": a doubtful pair
+  (25 m² against 20 m², 156 m apart) stays separate. If you dismissed the home on one portal, its copy
+  on another one does not come back among the new listings.
+
+### Fixed
+
+- Listings missing from an AI answer are asked again right away. With the Claude Code connection a
+  valid answer held 2 of 6 listings, and the other 4 stayed without a score until the next scan; the
+  API chain already asked the next model for the missing ones. Now they are asked once more, apart,
+  on the same connection, and the log says for each one whether it was absent or rejected, and why.
+- A score written as text ("80") is read as the number; a missing or empty score still leaves the
+  listing to be scored, never a made-up zero.
+
 ## [1.9.12] - 2026-12-04
 
 ### Fixed

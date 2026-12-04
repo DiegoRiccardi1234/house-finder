@@ -1,6 +1,7 @@
 import type { ContactType, Listing } from './types.js';
 import type { StoredListing } from './store.js';
 import { firstAddress, streetFromText } from './geocode.js';
+import { haversineKm, preciseEnough } from './geo.js';
 
 /**
  * Chi pubblica l'annuncio, deciso in codice quando c'è un dato certo, prima del parere dell'AI.
@@ -110,6 +111,36 @@ export function sameHouseAs(service: StoredListing, others: StoredListing[], kno
     if (out.length === 3) break;
   }
   return out;
+}
+
+/** Il civico scritto nell'indirizzo («Via Tunisi, 131» → 131), se c'è. */
+function civicOf(rec: StoredListing): string | null {
+  return rec.fields?.indirizzo?.match(/\b(\d{1,4})\s*[a-z]?\b/i)?.[1] ?? null;
+}
+
+/** Oltre questa distanza due posizioni precise non sono lo stesso portone. */
+const SAME_BUILDING_KM = 0.08;
+
+/**
+ * La stessa casa pubblicata su due portali diversi (Subito e Idealista, Immobiliare e Idealista…),
+ * di solito dalla stessa agenzia. Visto il 04/12 sull'archivio di C: 6 coppie, tutte con prezzo,
+ * locali e m² uguali e stessa via o stessa posizione. Volutamente stretta, perché l'errore costa
+ * una casa nascosta: servono **tutti** prezzo (±5%), locali (uguali) e m² (±10%), più la stessa via
+ * (civici non in contrasto) o due posizioni precise a meno di 80 m. Un dato mancante = non è lei.
+ * Il caso dubbio del 04/12 (via Caboto: 25 m² contro 20, a 156 m) resta separato.
+ */
+export function samePortalHouse(a: StoredListing, b: StoredListing): boolean {
+  if (a.listing.source === b.listing.source) return false;
+  const roomsA = a.fields?.locali ?? a.listing.rooms ?? null;
+  const roomsB = b.fields?.locali ?? b.listing.rooms ?? null;
+  if (roomsA == null || roomsB == null || roomsA !== roomsB) return false;
+  if (near(a.fields?.prezzo ?? a.listing.price, b.fields?.prezzo ?? b.listing.price, 0.05) !== true) return false;
+  if (near(a.fields?.m2 ?? a.listing.sizeSqm, b.fields?.m2 ?? b.listing.sizeSqm, 0.1) !== true) return false;
+  const ca = civicOf(a), cb = civicOf(b);
+  if (ca && cb && ca !== cb) return false;
+  const sa = streetKey(a);
+  if (sa && sa === streetKey(b)) return true;
+  return preciseEnough(a.geo) && preciseEnough(b.geo) && haversineKm(a.geo, b.geo) <= SAME_BUILDING_KM;
 }
 
 /** Chi pubblica, solo se lo sa il codice (testo del servizio o dato del portale). Mai il parere dell'AI. */

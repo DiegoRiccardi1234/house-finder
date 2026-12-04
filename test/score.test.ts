@@ -32,10 +32,14 @@ test('parseScoreResponse: item malformati scartati uno a uno, i buoni restano', 
 });
 
 test('parseScoreResponse: voto assente o invalido non diventa uno zero definitivo', () => {
-  for (const score of [undefined, null, '', '80', 'no', -1, 101, NaN, Infinity]) {
-    const m = parseScoreResponse(JSON.stringify({ scores: [{ id: 'd', score }] }));
+  for (const score of [undefined, null, '', ' ', 'no', 'n.d.', '120', -1, 101, NaN, Infinity]) {
+    const rejected = new Map<string, string>();
+    const m = parseScoreResponse(JSON.stringify({ scores: [{ id: 'd', score }] }), undefined, rejected);
     assert.equal(m.size, 0, `score non valido: ${String(score)}`);
+    assert.match(rejected.get('d') ?? '', /score/, `motivo del rifiuto: ${String(score)}`);
   }
+  // Un numero scritto come testo è lo stesso voto.
+  assert.equal(parseScoreResponse('{"scores":[{"id":"t","score":"80"}]}').get('t')?.ai.score, 80);
   const m = parseScoreResponse('{"scores":[{"id":"zero","score":0},{"id":"max","score":100}]}');
   assert.equal(m.get('zero')?.ai.score, 0);
   assert.equal(m.get('max')?.ai.score, 100);

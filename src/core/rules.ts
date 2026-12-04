@@ -3,7 +3,7 @@ import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
-import { contactOf, isPaidService, paidServiceNames, sameHouseAs } from './contact.js';
+import { contactOf, isPaidService, paidServiceNames, sameHouseAs, samePortalHouse } from './contact.js';
 
 /**
  * Le regole del profilo, applicate IN CODICE.
@@ -287,7 +287,12 @@ const priceOf = (rec: StoredListing): number | null => rec.fields?.prezzo ?? rec
 /** Prezzi diversi oltre il 10% = case diverse dello stesso autore (un'agenzia, un proprietario con due alloggi). */
 const samePrice = (a: number | null, b: number | null) => a == null || b == null || Math.abs(a - b) <= 0.1 * Math.max(a, b);
 
-const REPOST_REASON = 'doppione: lo stesso autore ha ripubblicato questa casa, resta il post con più dettagli';
+const SOURCE_LABEL: Record<string, string> = {
+  subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista', 'fb-group': 'Facebook', 'fb-marketplace': 'Marketplace', email: 'email',
+};
+const sourceLabel = (s: string): string => SOURCE_LABEL[s] ?? s;
+
+const REPOST_REASON ='doppione: lo stesso autore ha ripubblicato questa casa, resta il post con più dettagli';
 
 /**
  * Applica le regole a tutto l'archivio. Pura sul profilo, muta i record: va chiamata dentro
@@ -356,6 +361,39 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       if (rec.listing.url !== owner!.listing.url) {
         owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), rec.listing.url])).slice(0, 10);
       }
+    }
+  }
+
+  // 2b. La stessa casa su portali diversi (di solito la stessa agenzia): resta un annuncio solo.
+  const isVisible = (rec: StoredListing): boolean => {
+    const d = decided.get(rec);
+    return d ? !d.v : rec.status !== 'dismissed';
+  };
+  // Contano anche le copie già gestite a mano (scartata, preferita, contattata): se hai scartato la
+  // casa su Subito, la stessa su Idealista non deve ricomparire fra i nuovi.
+  const done = new Set<StoredListing>();
+  const pool = list.filter((r) => isVisible(r) || !decided.has(r));
+  for (const rec of pool) {
+    if (done.has(rec)) continue;
+    const same = [rec, ...pool.filter((o) => o !== rec && !done.has(o) && samePortalHouse(rec, o))];
+    if (same.length < 2) continue;
+    for (const r of same) done.add(r);
+    // Tiene: una scelta dell'utente, poi il privato (niente provvigione), poi il voto più alto, poi il più vecchio.
+    same.sort((a, b) =>
+      Number(decided.has(a)) - Number(decided.has(b))
+      || Number(a.fields?.contatto !== 'privato') - Number(b.fields?.contatto !== 'privato')
+      || (b.ai?.score ?? 0) - (a.ai?.score ?? 0)
+      || a.firstSeen.localeCompare(b.firstSeen)
+      || a.key.localeCompare(b.key));
+    const [owner, ...rest] = same;
+    for (const r of rest) {
+      const d = decided.get(r);
+      if (!d) continue; // scelto a mano: resta com'è
+      const dove = sourceLabel(owner!.listing.source);
+      const gia = owner!.status === 'dismissed' ? `l'hai già scartata su ${dove}` : `è già in lista su ${dove}`;
+      d.v = { rule: 'doppione', reason: `doppione: la stessa casa ${gia} (stessi prezzo, locali e m², stesso indirizzo)` };
+      d.ask = null;
+      if (owner!.status !== 'dismissed') owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), r.listing.url])).slice(0, 10);
     }
   }
 

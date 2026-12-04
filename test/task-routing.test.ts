@@ -80,6 +80,37 @@ test('scoring esplicito conserva parsing ID e voto e lascia incompleti rivalutab
   const result = await scoreBatch(records);
   assert.equal(result.size, 1); assert.equal(result.get('subito:one')?.ai.score, 85);
 }));
+test('scoring esplicito: i mancanti si richiedono una volta a parte, col motivo nel log (C, 04/12: 2/6)', () => isolated(async () => {
+  await saveConnectionConfig({ version: 1, connections: [apiConnection('local')], tasks: { scoring: { connectionId: 'local' } } });
+  const asked: string[][] = [];
+  globalThis.fetch = async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const prompt = JSON.parse(await req.text()).messages.at(-1).content as string;
+    const ids = [...prompt.matchAll(/"id": "(subito:\w+)"/g)].map((m) => m[1]!);
+    asked.push(ids);
+    // Primo giro: «a» valida, «b» con voto null, «c» assente. Secondo giro: rispondono tutti.
+    if (asked.length === 1) return completion('{"scores":[{"id":"subito:a","score":70},{"id":"subito:b","score":null}]}');
+    return completion(JSON.stringify({ scores: ids.map((id) => ({ id, score: 40 })) }));
+  };
+  const records: Listing[] = ['a', 'b', 'c'].map((id) => ({ source: 'subito', id, url: `https://example.invalid/${id}`, title: id, price: null }));
+  const lines: string[] = [];
+  const result = await scoreBatch(records, (l) => lines.push(l));
+  assert.equal(result.size, 3);
+  assert.deepEqual(asked, [['subito:a', 'subito:b', 'subito:c'], ['subito:b', 'subito:c']]);
+  const why = lines.find((l) => /senza voto/.test(l)) ?? '';
+  assert.match(why, /subito:b score/);
+  assert.match(why, /subito:c assente dalla risposta/);
+  assert.match(why, /li richiedo a parte/);
+  // Se anche il secondo giro fallisce, niente terzo tentativo: restano per la prossima scansione.
+  asked.length = 0;
+  globalThis.fetch = async (input, init) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    asked.push([await req.text()]);
+    return completion('{"scores":[]}');
+  };
+  assert.equal((await scoreBatch(records.slice(0, 1))).size, 0);
+  assert.equal(asked.length, 2);
+}));
 test('API connessioni: secrets non serializzati e GET diagnostica non esegue completion', () => isolated(async () => {
   const app = express(); app.use(express.json()); app.use('/api', createConnectionRouter());
   const config = { version: 1, connections: [apiConnection('local')], tasks: { chat: { connectionId: 'local' } }, secrets: { local: 'not-in-response' } };

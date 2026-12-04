@@ -98,7 +98,14 @@ const CHANNEL_LABEL: Record<string, string> = {
   'fb-marketplace': 'FB market',
 };
 
-const STATUS_ACTIONS: { status: ListingStatus; label: string; on: string }[] = [
+/** Un doppione su un portale si chiama col portale («Idealista»); un ripost FB resta «post 2, 3…». */
+function alsoInLabel(url: string, i: number): string {
+  const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
+  const portal = ['immobiliare', 'subito', 'idealista'].find((p) => host.includes(`${p}.it`));
+  return portal ? CHANNEL_LABEL[portal]! : `post ${i + 2}`;
+}
+
+const STATUS_ACTIONS:{ status: ListingStatus; label: string; on: string }[] = [
   { status: 'favorite', label: 'Preferito', on: 'bg-warn text-white' },
   { status: 'contacted', label: 'Contattato', on: 'bg-accent text-on-accent' },
   { status: 'dismissed', label: 'Scarta', on: 'bg-surface-hi text-muted border border-line' },
@@ -318,7 +325,7 @@ export function ListingCard({
             Pubblicato anche:{' '}
             {rec.alsoIn.map((u, i) => (
               <a key={u} href={safeHref(u)} target="_blank" rel="noreferrer" className="underline hover:text-accent">
-                {i === 0 ? '' : ', '}post {i + 2}
+                {i === 0 ? '' : ', '}{alsoInLabel(u, i)}
               </a>
             ))}
           </p>
