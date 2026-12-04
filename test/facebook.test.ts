@@ -172,6 +172,7 @@ test('looksLikeListing: CTA e ricerca di un inquilino non scartano offerte auten
 test('isShortTerm: breve/giornaliero vs mensile', () => {
   assert.equal(isShortTerm('Affitto breve, 50€ a notte'), true);
   assert.equal(isShortTerm('Monolocale disponibile solo per affitti brevi'), true);
+  assert.equal(isShortTerm('Affitto monolocale per brevi periodi per informazioni 320…'), true);
   assert.equal(isShortTerm('Bilocale arredato 650€ al mese'), false);
 });
 

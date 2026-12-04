@@ -130,6 +130,39 @@ test('vendita o casa vacanza: non è un affitto', () => {
   assert.equal(checkRules(rec({}, { tipologia: 'casa vacanza' }), profile())?.rule, 'tipo');
 });
 
+test('contratto breve o turistico: scartato anche se la tipologia è una casa (archivio di C, 04/12)', () => {
+  for (const c of ['breve periodo', 'breve periodo (13-30 dicembre)', 'affitto turistico', 'affitto breve', 'vendita', 'soggiorno breve, massimo 15 giorni', 'breve termine']) {
+    const v = checkRules(rec({}, { tipologia: 'monolocale', locali: 1, tipo_contratto: c }), profile());
+    assert.equal(v?.rule, 'tipo', c);
+    assert.match(v!.reason, /non è un affitto per viverci/);
+  }
+  // Affitti veri, anche brevi ma da viverci: restano.
+  for (const c of ['transitorio', '4+4', 'transitorio fino al 31/08/2027', 'breve, minimo 90 giorni', '18 mesi', null]) {
+    assert.equal(checkRules(rec({}, { tipologia: 'monolocale', locali: 1, tipo_contratto: c }), profile()), null, String(c));
+  }
+});
+
+test('servizio a pagamento riconosciuto dal nome: un annuncio senza le solite frasi (corso Trapani, 04/12)', () => {
+  const by = (id: string, name: string, company: boolean, desc: string) => rec({
+    key: `subito:${id}`,
+    listing: { source: 'subito', id, url: `https://subito/${id}`, title: 'Monolocale', price: 500, desc, advertiser: { company, name } },
+  }, { locali: 1, tipologia: 'monolocale' });
+  const dichiarato = by('1', 'INQUILINO DIRETTO', true, "Non siamo un'agenzia: servizio informativo con un'unica quota per usufruire del servizio.");
+  const muto = by('2', 'Inquilino  Diretto', true, 'AMPIO MONOLOCALE ARREDATO, euro 320 minime spese');
+  const agenzia = by('3', 'Gabetti Santa Rita', true, 'Bilocale arredato, contratto 4+4');
+  const omonimo = by('4', 'Inquilino Diretto', false, 'Affitto il mio monolocale');
+  applyRules([dichiarato, muto, agenzia, omonimo], profile(), NOW);
+  assert.equal(dichiarato.auto?.rule, 'servizio');
+  assert.equal(muto.auto?.rule, 'servizio');
+  assert.match(muto.auto!.reason, /chi lo pubblica, in altri annunci/);
+  assert.match(dichiarato.auto!.reason, /l'annuncio stesso dice/);
+  assert.equal(muto.fields?.contatto, 'servizio');
+  assert.equal(agenzia.status, 'new');
+  assert.equal(omonimo.status, 'new'); // privato per il portale: il nome da solo non basta
+  // Da solo, senza l'archivio che l'ha visto dichiararsi, l'annuncio muto non si riconosce.
+  assert.equal(checkRules(by('5', 'INQUILINO DIRETTO', true, 'Monolocale arredato'), profile()), null);
+});
+
 test('prezzo oltre il tetto: scartato; prezzo ignoto: tenuto', () => {
   const caro = rec({ listing: { source: 'x', id: '1', url: 'u', title: 't', price: 820 } });
   assert.match(checkRules(caro, profile())!.reason, /820 €: oltre il tetto di 700/);

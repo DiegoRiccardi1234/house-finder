@@ -23,17 +23,53 @@ const PAID_SERVICE = new RegExp(
   'i',
 );
 
-/** L'annuncio è di un servizio che fa pagare l'accesso ai contatti (lo dice il testo stesso). */
-export function isPaidService(l: Pick<Listing, 'title' | 'desc'>): boolean {
+type PaidCheckable = Pick<Listing, 'title' | 'desc'> & Partial<Pick<Listing, 'advertiser'>>;
+
+const normName = (s: string): string =>
+  s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Il nome dell'inserzionista, solo se il portale dice che è un'azienda. */
+function companyName(l: PaidCheckable): string | null {
+  const n = l.advertiser?.company && l.advertiser.name ? normName(l.advertiser.name) : '';
+  return n || null;
+}
+
+/** Il testo dell'annuncio dice che è un servizio che fa pagare l'accesso ai contatti. */
+function saysPaidService(l: PaidCheckable): boolean {
   return PAID_SERVICE.test(`${l.title ?? ''}\n${l.desc ?? ''}`);
 }
 
 /**
- * Il contatto vero: servizio a pagamento se il testo lo dice, poi quello dichiarato dal portale
- * (Subito sa se l'inserzionista è un'azienda), infine il parere dell'AI.
+ * Gli inserzionisti (aziende) che almeno in un annuncio si dichiarano servizio a pagamento. Visto
+ * il 04/12: un annuncio di INQUILINO DIRETTO senza le solite frasi era in cima alla classifica,
+ * mentre altri 32 dello stesso inserzionista erano già riconosciuti. Nessun nome scritto qui: lo
+ * dice l'archivio, quindi vale per ogni città.
  */
-export function contactOf(l: Listing, fromAi: ContactType | null | undefined): ContactType | null {
-  if (isPaidService(l)) return 'servizio';
+export function paidServiceNames(listings: Iterable<PaidCheckable>): Set<string> {
+  const out = new Set<string>();
+  for (const l of listings) {
+    const n = companyName(l);
+    if (n && saysPaidService(l)) out.add(n);
+  }
+  return out;
+}
+
+/**
+ * L'annuncio è di un servizio che fa pagare l'accesso ai contatti: lo dice il testo stesso, oppure
+ * lo pubblica un'azienda che in un altro annuncio si è dichiarata tale (`known`, da `paidServiceNames`).
+ */
+export function isPaidService(l: PaidCheckable, known?: ReadonlySet<string>): boolean {
+  if (saysPaidService(l)) return true;
+  const n = known?.size ? companyName(l) : null;
+  return n != null && known!.has(n);
+}
+
+/**
+ * Il contatto vero: servizio a pagamento se il testo (o l'inserzionista) lo dice, poi quello
+ * dichiarato dal portale (Subito sa se l'inserzionista è un'azienda), infine il parere dell'AI.
+ */
+export function contactOf(l: Listing, fromAi: ContactType | null | undefined, known?: ReadonlySet<string>): ContactType | null {
+  if (isPaidService(l, known)) return 'servizio';
   if (l.advertiser) return l.advertiser.company ? 'agenzia' : 'privato';
   return fromAi ?? null;
 }
@@ -56,7 +92,7 @@ const near = (a: number | null | undefined, b: number | null | undefined, tol: n
  * Questi servizi ripubblicano annunci di privati «reperibili gratuitamente anche su altri portali»:
  * se l'originale è già fra quelli raccolti, lo si mostra. Ritorna fino a 3 URL.
  */
-export function sameHouseAs(service: StoredListing, others: StoredListing[]): string[] {
+export function sameHouseAs(service: StoredListing, others: StoredListing[], known?: ReadonlySet<string>): string[] {
   const street = streetKey(service);
   if (!street) return [];
   const rooms = service.fields?.locali ?? service.listing.rooms ?? null;
@@ -64,7 +100,7 @@ export function sameHouseAs(service: StoredListing, others: StoredListing[]): st
   const price = service.fields?.prezzo ?? service.listing.price ?? null;
   const out: string[] = [];
   for (const o of others) {
-    if (o === service || o.fields?.contatto === 'servizio' || isPaidService(o.listing) || streetKey(o) !== street) continue;
+    if (o === service || o.fields?.contatto === 'servizio' || isPaidService(o.listing, known) || streetKey(o) !== street) continue;
     const oRooms = o.fields?.locali ?? o.listing.rooms ?? null;
     if (rooms != null && oRooms != null && rooms !== oRooms) continue;
     const bySize = near(m2, o.fields?.m2 ?? o.listing.sizeSqm, 0.1);

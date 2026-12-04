@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.12] - 2026-12-04
+
+### Fixed
+
+- Short stays are dismissed even when the listing type looks like a home. The "not a rental to live
+  in" rule only read the type ("casa vacanza", "affitto breve"), so a "monolocale" whose contract
+  said "breve periodo (13-30 dicembre)" or "affitto turistico" stayed among the candidates. The rule
+  now also reads the contract extracted by the AI. Fixed-term rentals you live in ("transitorio",
+  "18 mesi", "breve, minimo 90 giorni") stay: in doubt, nothing is dismissed. The dismissal is
+  reversible and shows its reason, like the other rules.
+- A paid listing service is recognised by its name too. A service such as INQUILINO DIRETTO was
+  only caught when the listing text said "servizio informativo" or "unica quota"; one of its listings
+  without those words was the 8th candidate on the real archive, while 32 others from the same
+  advertiser were already dismissed. Now a company advertiser that declares itself a paid service in
+  any listing is treated as one in all of them, also before the AI vote (no call spent). No name is
+  written in the code: the archive decides, so it works in every city. The reason says how it was
+  recognised.
+- "Per brevi periodi" is recognised as a short stay, so the price of such a Facebook post is no
+  longer shown as a monthly rent.
+
 ## [1.9.11] - 2026-12-03
 
 ### Changed

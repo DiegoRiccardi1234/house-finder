@@ -10,7 +10,7 @@ import { scoreBatch, configured as aiConfigured, type ScoreResult } from '../ai/
 import { describePhotos, visionConfigured } from '../ai/vision.js';
 import { cacheThumbs, isCachedThumb, pruneThumbs } from './thumbs.js';
 import { beginScoringTask, endScoringTask } from '../ai/endpoint-health.js';
-import { knownContact, publisherNote } from './contact.js';
+import { knownContact, paidServiceNames, publisherNote } from './contact.js';
 import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.js';
 
 /**
@@ -153,11 +153,13 @@ export async function ingest(
   const preProfile = doScore && needAi.length ? loadProfile() : null;
   const preDismissed = new Set<string>();
   if (preProfile) {
+    // Inserzionisti già visti dichiararsi servizio a pagamento, in archivio o in questa raccolta.
+    const paid = paidServiceNames([...store.all().map((r) => r.listing), ...unique]);
     for (const l of needAi) {
       const key = dedupKey(l);
       const prev = store.get(key);
       if (prev?.manualAt) continue; // scelto a mano: si valuta comunque
-      if (checkRules(provisionalRecord(l, key, channel, prev, hints.cityByKey?.get(key)), preProfile)) preDismissed.add(key);
+      if (checkRules(provisionalRecord(l, key, channel, prev, hints.cityByKey?.get(key)), preProfile, paid)) preDismissed.add(key);
     }
     if (preDismissed.size) log(`[${channel}] ${preDismissed.size} scartati dalle regole prima dell'AI (niente voto)`);
   }

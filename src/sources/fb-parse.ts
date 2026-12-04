@@ -209,7 +209,7 @@ export function looksLikeListing(text: string): boolean {
 
 /** Affitto breve/giornaliero (non un canone mensile): il prezzo non va mostrato come mensile. */
 export function isShortTerm(text: string): boolean {
-  return /a\s*notte|al\s*giorno|giornalier|\/\s*(notte|giorno)|affitt[oi]?\s*brev|breve\s*period|weekend|vacanz/i.test(
+  return /a\s*notte|al\s*giorno|giornalier|\/\s*(notte|giorno)|affitt[oi]?\s*brev|brev[ei]\s*period|weekend|vacanz/i.test(
     text || '',
   );
 }

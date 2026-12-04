@@ -3,7 +3,7 @@ import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
-import { contactOf, isPaidService, sameHouseAs } from './contact.js';
+import { contactOf, isPaidService, paidServiceNames, sameHouseAs } from './contact.js';
 
 /**
  * Le regole del profilo, applicate IN CODICE.
@@ -31,6 +31,12 @@ export interface RulesResult {
 }
 
 const NOT_RENTAL = /\b(vendita|in vendita|casa vacanz|affitto breve|vacanza|b&b|bed and breakfast)\b/i;
+/**
+ * Il contratto dice che è un soggiorno breve, non una casa dove vivere. Visto il 04/12: «breve
+ * periodo (13-30 dicembre)» e «per brevi periodi» restavano visibili perché la tipologia diceva
+ * solo «monolocale». Il transitorio (6-18 mesi) resta: è un affitto vero.
+ */
+const SHORT_STAY = /affitt[oi]?\s*brev|brev[ei]\s*(?:period|termine)|soggiorno\s*brev|turistic|giornalier|a\s*notte|al\s*giorno|weekend/i;
 const SHARED = /posto letto|condivis|coinquilin/i;
 const ROOM_START = /^\s*(stanz[ae]|camer[ae])\b/i;
 const NOT_A_ROOM = /indipendent|monolocal|bilocal|loft|mini ?appartament/i;
@@ -136,6 +142,8 @@ function zonesFor(city: string | null, p: Profile): CityZones | undefined {
 
 export const PAID_SERVICE_REASON =
   "servizio a pagamento: l'annuncio stesso dice che chiede una quota per darti i contatti, di case che spesso trovi gratis altrove";
+export const PAID_SERVICE_BY_NAME_REASON =
+  "servizio a pagamento: chi lo pubblica, in altri annunci, chiede una quota per darti i contatti di case che spesso trovi gratis altrove";
 
 /** Sotto questo voto l'AI mette solo ciò che non è una casa in affitto adatta: commenti, mobili, altre città. */
 export const LOW_SCORE = 10;
@@ -157,8 +165,11 @@ export function otherCity(rec: StoredListing, searches: SearchRow[]): string | n
 
 const tipoLabel = (n: number): string => (n === 1 ? 'monolocale' : n === 2 ? 'bilocale' : n === 3 ? 'trilocale' : `${n} locali`);
 
-/** La prima regola violata, nell'ordine in cui la spiegheresti a voce. */
-export function checkRules(rec: StoredListing, p: Profile): Violation | null {
+/**
+ * La prima regola violata, nell'ordine in cui la spiegheresti a voce. `paidNames`: gli inserzionisti
+ * che l'archivio ha già visto dichiararsi servizio a pagamento (`paidServiceNames`).
+ */
+export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlySet<string>): Violation | null {
   const city = cityOf(rec, p);
   const searches = searchesFor(city, p);
   if (!searches.length) return null;
@@ -171,8 +182,9 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
     return { rule: 'rimosso', reason: `tolto dal portale (controllato il ${when})` };
   }
 
-  if (isPaidService(rec.listing)) {
-    return { rule: 'servizio', reason: PAID_SERVICE_REASON };
+  if (isPaidService(rec.listing, paidNames)) {
+    // Senza l'elenco dei nomi risponde solo il testo: se non basta, è stato riconosciuto l'inserzionista.
+    return { rule: 'servizio', reason: isPaidService(rec.listing) ? PAID_SERVICE_REASON : PAID_SERVICE_BY_NAME_REASON };
   }
 
   const altrove = otherCity(rec, searches);
@@ -183,6 +195,10 @@ export function checkRules(rec: StoredListing, p: Profile): Violation | null {
 
   if (tipologia && NOT_RENTAL.test(tipologia)) {
     return { rule: 'tipo', reason: `${tipologia}: non è un affitto per viverci` };
+  }
+  const contratto = f?.tipo_contratto?.trim();
+  if (contratto && (NOT_RENTAL.test(contratto) || SHORT_STAY.test(contratto))) {
+    return { rule: 'tipo', reason: `contratto «${contratto}»: non è un affitto per viverci` };
   }
 
   if (!searches.some(acceptsShared) && isRoomOffer(tipologia, rec.listing.title, rec.listing.desc ?? '')) {
@@ -281,15 +297,16 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   const out: RulesResult = { dismissed: 0, restored: 0, ask: 0 };
   const threshold = p.askThreshold ?? DEFAULT_ASK_THRESHOLD;
   const list = [...records];
+  const paid = paidServiceNames(list.map((r) => r.listing));
 
   // 0. Chi pubblica: il dato del portale e il testo dell'annuncio valgono più del parere dell'AI.
   //    Vale anche per le scelte manuali: è un'informazione, non uno stato.
   for (const rec of list) {
-    if (rec.fields) rec.fields.contatto = contactOf(rec.listing, rec.fields.contatto);
+    if (rec.fields) rec.fields.contatto = contactOf(rec.listing, rec.fields.contatto, paid);
   }
   // Per i servizi a pagamento: la stessa casa, se qualcun altro l'ha pubblicata ed è in archivio.
   for (const rec of list) {
-    const same = rec.fields?.contatto === 'servizio' ? sameHouseAs(rec, list) : [];
+    const same = rec.fields?.contatto === 'servizio' ? sameHouseAs(rec, list, paid) : [];
     if (same.length) rec.sameHouse = same;
     else delete rec.sameHouse;
   }
@@ -301,7 +318,7 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     const managed = !rec.manualAt && (rec.status === 'new' || (rec.status === 'dismissed' && rec.auto != null));
     if (!managed) continue;
 
-    let v = checkRules(rec, p);
+    let v = checkRules(rec, p, paid);
     let ask: { reason: string } | null = null;
     // Annunci valutati prima della 1.9.1: motivo scritto ma esito perso dallo schema → conflitto.
     const conflict = rec.fields?.conflitto_inquilino ?? (rec.fields?.motivo_conflitto?.trim() ? 'si' : null);
