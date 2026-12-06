@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import type { GeoPoint, Listing, SearchProfile, Source } from '../core/types.js';
-import { gotoResilient, assertNotBlocked } from './page-utils.js';
+import { gotoResilient, assertNotBlocked, NO_COSTS } from './page-utils.js';
 import { paginate } from './paging.js';
 import { readNextData } from './nextdata.js';
 
@@ -146,7 +146,7 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
       }, opts);
       // Le spese condominiali non sono nell'elenco (verificato il 06/12): solo nella scheda. Si apre per
       // i nuovi che arrivano all'AI, così il budget «tutto compreso» le conta (de Canal 31: 500 + 100).
-      const targets = opts?.wantsDetail ? listings.filter((l) => opts.wantsDetail!(l)).slice(0, DETAIL_CAP) : [];
+      const targets = opts?.wantsDetail ? listings.filter((l) => opts.wantsDetail!(l)) : [];
       for (const l of targets) {
         const costi = await readImmobiliareCosts(page, l.url).catch(() => null); // non letta: spese da chiedere
         if (costi) l.desc = [l.desc, costi].filter(Boolean).join('\n');
@@ -158,16 +158,18 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
   },
 };
 
-/** Schede aperte al massimo per scansione (una ~2 s). */
-export const DETAIL_CAP = 30;
-
-/** La riga «COSTI:» dalla scheda di un annuncio (spese, riscaldamento, disponibilità), o null. */
-export async function readImmobiliareCosts(page: Page, url: string): Promise<string | null> {
+/**
+ * La riga «COSTI:» dalla scheda di un annuncio (spese, riscaldamento, disponibilità). Se la scheda
+ * non le indica torna `NO_COSTS`, così non si riapre a ogni scansione; se non si legge, lancia.
+ */
+export async function readImmobiliareCosts(page: Page, url: string): Promise<string> {
   await gotoResilient(page, url);
   await page.waitForTimeout(800);
   await assertNotBlocked(page);
   const d = await readNextData<{ props?: { pageProps?: { detailData?: { realEstate?: { properties?: Record<string, unknown>[] } } } } }>(page);
-  return immobiliareCosts(d?.props?.pageProps?.detailData?.realEstate?.properties?.[0]);
+  const prop = d?.props?.pageProps?.detailData?.realEstate?.properties?.[0];
+  if (!prop) throw new Error('immobiliare: scheda senza dati');
+  return immobiliareCosts(prop) ?? NO_COSTS;
 }
 
 /** Le righe dei costi di Immobiliare in coda alla descrizione: l'AI ne fa spese e disponibilità. */

@@ -15,7 +15,8 @@ import { knownContact, paidServiceNames, publisherNote } from './contact.js';
 import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.js';
 import { transitKey, transitLabel, transitTrip, type TransitInfo } from './transit.js';
 import { haversineKm } from './geo.js';
-import { readImmobiliareCosts, DETAIL_CAP as IMM_DETAIL_CAP } from '../sources/immobiliare.js';
+import { readImmobiliareCosts } from '../sources/immobiliare.js';
+import { fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
 
 /**
  * Pipeline importabile: raccoglie annunci dai canali, li de-duplica, li valuta con l'AI e
@@ -333,10 +334,12 @@ export function mergeRepostedFb(listings: Listing[], store: ListingStore): { kep
   return { kept, merged };
 }
 
-/** Quanti indirizzi cercare al massimo in una scansione: il resto alla prossima (1 al secondo). */
-// 100 dalla 1.10.0: la lettura a fondo porta centinaia di annunci nuovi alla prima scansione, e
-// senza posizione restano visibili («posizione ignota = tenuto») finché non arriva il loro turno.
-const GEOCODE_PER_RUN = 100;
+/**
+ * Nessun tetto per scansione (dalla 1.10.2): ogni scansione finisce posizioni, minuti a piedi e coi
+ * mezzi e voti di tutto quello che serve, anche se ci mette di più (1 richiesta al secondo). Con i
+ * tetti restavano decine di case in lista a metà (senza posizione, senza minuti, senza voto) per giorni.
+ */
+const GEOCODE_PER_RUN = Infinity;
 
 /**
  * Trova la posizione degli annunci che ancora non ce l'hanno, a partire dall'indirizzo che l'AI
@@ -411,8 +414,10 @@ const defaultGeocode = (address: string, city: string, bbox: [number, number, nu
 const defaultWalk = (from: GeoPoint, to: { lat: number; lng: number }) =>
   process.env.GEOCODE === 'off' ? Promise.resolve(null) : walkMeters(from, to);
 
-/** Quanti percorsi a piedi chiedere al massimo in una scansione: il resto alla prossima (1 al secondo). */
-const WALK_PER_RUN = 100;
+/** Nessun tetto (vedi `GEOCODE_PER_RUN`). */
+const WALK_PER_RUN = Infinity;
+/** Oltre questa coda il log dice quanto ci vorrà, poi l'avanzamento ogni 100. */
+const LONG_QUEUE = 60;
 
 /** Il punto di riferimento della città dell'annuncio (la sede di lavoro), come `distanceOf` della UI. */
 export function referenceOf(rec: StoredListing, profile: Profile): { lat: number; lng: number } | null {
@@ -444,7 +449,9 @@ export async function walkListings(
     if (rec.walk?.pair !== pair) todo.push({ rec, ref, pair });
   }
   let found = 0;
-  for (const { rec, ref, pair } of todo.slice(0, WALK_PER_RUN)) {
+  if (todo.length > LONG_QUEUE) log(`[${channel}] percorso a piedi: ${todo.length} da calcolare, ~${Math.ceil(todo.length / 60)} min (solo la prima volta, poi restano in memoria)`);
+  for (const [i, { rec, ref, pair }] of todo.slice(0, WALK_PER_RUN).entries()) {
+    if (i && i % 100 === 0) log(`[${channel}] percorso a piedi: ${i}/${todo.length}…`);
     const m = await walk(rec.geo!, ref);
     rec.walk = m == null ? null : { m, min: minutesOf(m), pair };
     if (m != null) found++;
@@ -465,8 +472,8 @@ export function portalPriceCap(p: Profile): number | null {
 const defaultTransit = (from: GeoPoint, to: { lat: number; lng: number }, c: Commute) =>
   process.env.GEOCODE === 'off' ? Promise.resolve(null) : transitTrip(from, to, c);
 
-/** Quanti viaggi coi mezzi chiedere al massimo in una scansione: il resto alla prossima (1 al secondo). */
-const TRANSIT_PER_RUN = 60;
+/** Nessun tetto (vedi `GEOCODE_PER_RUN`). */
+const TRANSIT_PER_RUN = Infinity;
 
 /**
  * Viaggio coi mezzi fino al riferimento, per chi ha via o civico ed è visibile o fuori solo per
@@ -505,7 +512,9 @@ export async function transitListings(
     r.status !== 'dismissed' && (r.walk?.min ?? 999) > c.aPiediMax ? 0 : r.status === 'dismissed' ? 1 : 2;
   todo.sort((a, b) => rank(a.rec) - rank(b.rec) || (a.rec.walk?.min ?? 999) - (b.rec.walk?.min ?? 999));
   let found = 0;
-  for (const { rec, ref, pair } of todo.slice(0, TRANSIT_PER_RUN)) {
+  if (todo.length > LONG_QUEUE) log(`[${channel}] mezzi pubblici: ${todo.length} da calcolare, ~${Math.ceil(todo.length / 60)} min (solo la prima volta, poi restano in memoria)`);
+  for (const [i, { rec, ref, pair }] of todo.slice(0, TRANSIT_PER_RUN).entries()) {
+    if (i && i % 100 === 0) log(`[${channel}] mezzi pubblici: ${i}/${todo.length}…`);
     const t = await transit(rec.geo!, ref, c);
     if (t === 'none') {
       rec.transit = null;
@@ -678,27 +687,50 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         }
       }
       if (depthChanged) await saveDepthMarks(depth);
-      // Annunci Immobiliare già in lista, letti prima che si aprisse la scheda: le spese per il conto
-      // mensile stanno solo lì. Una volta per annuncio, qualche decina per scansione.
+      // Annunci in lista mai aperti nella scheda (letti prima della 1.10.0, o oltre i vecchi tetti):
+      // spese e testo completo stanno solo lì. Tutti, una volta: la riga «COSTI:» segna la scheda letta.
+      // Tre schede di fila non lette = portale che blocca: si smette e si riprova alla scansione dopo.
+      const unread = (src: string) => opts.store.all()
+        .filter((r) => r.listing.source === src && r.status !== 'dismissed' && !r.listing.desc?.includes('COSTI:'));
       if (active.some((s) => s.name === 'immobiliare')) {
-        const todo = opts.store.all()
-          .filter((r) => r.listing.source === 'immobiliare' && r.status !== 'dismissed' && !r.listing.desc?.includes('COSTI:'))
-          .slice(0, IMM_DETAIL_CAP);
+        const todo = unread('immobiliare');
         if (todo.length) {
           const page = await ctx.newPage();
-          let read = 0;
+          let read = 0, fails = 0;
           try {
             for (const r of todo) {
               const costi = await readImmobiliareCosts(page, r.listing.url).catch(() => null);
-              if (costi) {
-                r.listing.desc = [r.listing.desc, costi].filter(Boolean).join('\n');
-                read++;
+              if (!costi) {
+                if (++fails >= 3) break;
+                continue;
               }
+              fails = 0;
+              r.listing.desc = [r.listing.desc, costi].filter(Boolean).join('\n');
+              read++;
             }
           } finally {
             await page.close();
           }
-          log(`[immobiliare] spese dalla scheda: ${read}/${todo.length} annunci in lista`);
+          log(`[immobiliare] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ' (le altre alla prossima: il portale non risponde)' : ''}`);
+        }
+      }
+      if (active.some((s) => s.name === 'idealista')) {
+        const todo = unread('idealista');
+        if (todo.length) {
+          let read = 0, fails = 0;
+          for (const r of todo) {
+            const full = await fetchIdealistaDetail(ctx, r.listing.url).catch(() => null);
+            if (!full?.text) {
+              if (++fails >= 3) break;
+              continue;
+            }
+            fails = 0;
+            // La scheda ha il testo completo: sostituisce lo snippet dell'elenco.
+            r.listing.desc = full.text;
+            if (full.advertiser) r.listing.advertiser = full.advertiser;
+            read++;
+          }
+          log(`[idealista] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ' (le altre alla prossima: il portale non risponde)' : ''}`);
         }
       }
       // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
@@ -765,9 +797,9 @@ function transitChanged(r: StoredListing): boolean {
 }
 
 /** Quanti voti rifare al massimo in una scansione. */
-const RESCORE_PER_RUN = 10;
+const RESCORE_PER_RUN = Infinity;
 /** Quanti annunci in lista mai valutati votare al massimo in una scansione. */
-const UNSCORED_PER_RUN = 40;
+const UNSCORED_PER_RUN = Infinity;
 
 /**
  * Annunci visibili il cui «chi pubblica» è cambiato dopo il voto: il portale letto dopo (1.9.7),

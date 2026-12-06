@@ -121,3 +121,12 @@ test('store: la riga COSTI della scheda resta anche quando l\'elenco torna senza
   const again = store.upsert({ ...l, desc: 'Bel bilocale arredato, luminoso e silenzioso, vicino ai servizi.' }, NOW);
   assert.match(again.listing.desc ?? '', /luminoso[\s\S]*COSTI: Spese condominiali: € 100\/mese/);
 });
+
+test('speseFromDesc: righe vere delle schede Idealista e Immobiliare (07/12), e scheda senza spese', async () => {
+  const { speseFromDesc, speseMensili } = await import('../src/core/budget.js');
+  const ide = "x\nCOSTI: Prezzo dell'immobile: 600 €/mese Prezzo al m²: 10,91 €/m² Spese condominiali: 50 €/mese Cauzione di 2 mesi";
+  assert.equal(speseMensili(speseFromDesc(ide)!), 50);
+  const imm = 'x\nCOSTI: Spese condominiali: € 120/mese · Spese riscaldamento: € 1.300/anno · Disponibile dal 31/12/2026';
+  assert.equal(speseMensili(speseFromDesc(imm)!), 228);
+  assert.equal(speseFromDesc('x\nCOSTI: non indicate nella scheda'), null);
+});

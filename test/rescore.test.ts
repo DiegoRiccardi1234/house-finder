@@ -85,3 +85,8 @@ test('rescoreTargets: in lista ma mai valutati (rimessi dai minuti dopo lo scart
   assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['vicino', 'lontano']);
   assert.deepEqual(rescoreTargets(list, 10, 1).map((r) => r.key), ['vicino']);
 });
+
+test('rescoreTargets: nessun tetto, tutti i mai valutati in lista (1.10.2)', () => {
+  const list = Array.from({ length: 150 }, (_, i) => rec(`n${i}`, { ai: undefined }));
+  assert.equal(rescoreTargets(list).length, 150);
+});

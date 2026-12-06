@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.2] - 2026-12-07
+
+### Changed
+
+- No per-scan limits any more. Positions, walking and transit minutes, re-scoring and scores for
+  listings in the list without one are all done in the same scan, however many there are: before,
+  dozens of homes stayed half-done (no position, no minutes, no score) for several scans. Requests to
+  the free map services stay at one per second and are cached on disk, so only the first scan after a
+  large search is long; the log says how many are queued, the expected minutes, and progress every 100.
+- The listing page of Immobiliare and Idealista is opened for every listing that reaches the AI, and
+  once for every listing in the list read before (no limit of 25-30). A page without fees is marked as
+  read ("COSTI: non indicate nella scheda") and not opened again. Three unreadable pages in a row stop
+  the round for that portal; the rest is retried at the next scan.
+
 ## [1.10.1] - 2026-12-06
 
 ### Fixed

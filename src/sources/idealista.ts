@@ -1,7 +1,7 @@
 import type { BrowserContext } from 'playwright';
 import type { Listing, SearchProfile, Source } from '../core/types.js';
 import { paginate } from './paging.js';
-import { gotoResilient, autoScroll, assertNotBlocked } from './page-utils.js';
+import { gotoResilient, autoScroll, assertNotBlocked, NO_COSTS } from './page-utils.js';
 import { matches } from '../core/match.js';
 import { cityPath, isKnownCity } from '../config/cities.js';
 
@@ -10,8 +10,7 @@ import { cityPath, isKnownCity } from '../config/cities.js';
 // Percorso per città: <comune>-<provincia>, composto da `src/config/cities.ts`.
 
 // La lista dà solo uno snippet troncato: per gli annunci in target apriamo la pagina dettaglio
-// per il testo completo. Cap per non moltiplicare i caricamenti (headed, ~3s l'uno).
-const DETAIL_CAP = 25;
+// per il testo completo. Tutti (dalla 1.10.2): una scheda non letta è un annuncio senza spese.
 
 /** Card grezza estratta dal DOM in-browser (serializzabile). Il mapping vive in `mapRaw` (puro, testabile). */
 export interface RawCard {
@@ -96,7 +95,7 @@ export function mapCards(raw: RawCard[]): Listing[] {
 }
 
 /** Testo completo dalla pagina dettaglio (descrizione + scheda) e chi pubblica. Best-effort. */
-async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: string | null; advertiser: Listing['advertiser'] }> {
+export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: string | null; advertiser: Listing['advertiser'] }> {
   const page = await ctx.newPage();
   try {
     await gotoResilient(page, url);
@@ -118,7 +117,9 @@ async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: st
       return { desc, feats, professional, name, costs };
     });
     const scheda = detail.feats.length ? `SCHEDA: ${detail.feats.join(' · ')}` : '';
-    const costi = detail.costs.trim() ? `COSTI: ${detail.costs.replace(/\s+/g, ' ').trim()}` : '';
+    const read = Boolean(detail.desc || detail.feats.length); // pagina vera, non un blocco
+    // «COSTI:» anche quando la scheda non le indica: dice che la scheda è stata letta, e non si riapre.
+    const costi = detail.costs.trim() ? `COSTI: ${detail.costs.replace(/\s+/g, ' ').trim()}` : read ? NO_COSTS : '';
     const out = [detail.desc, scheda, costi].filter(Boolean).join('\n');
     return { text: out || null, advertiser: idealistaAdvertiser(detail.professional, detail.name) };
   } finally {
@@ -187,9 +188,9 @@ export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string 
       await page.close();
     }
 
-    // Ibrido: testo completo dalla pagina dettaglio per gli annunci in target (cap). Non bloccante.
+    // Ibrido: testo completo dalla pagina dettaglio per gli annunci in target. Non bloccante.
     // Solo i nuovi: i già visti hanno il testo completo in archivio (`mergeListing` tiene il più lungo).
-    const targets = listings.filter((l) => matches(l, p) && !opts?.isKnown?.(l)).slice(0, DETAIL_CAP);
+    const targets = listings.filter((l) => matches(l, p) && !opts?.isKnown?.(l));
     for (const l of targets) {
       const full = await fetchDetail(ctx, l.url).catch(() => null);
       if (full?.text) l.desc = full.text;

@@ -71,3 +71,6 @@ export async function assertNotBlocked(page: Page): Promise<void> {
     throw new BlockedError(host);
   }
 }
+
+/** Riga messa quando la scheda è stata letta ma non indica spese: segna «letta», non si riapre. */
+export const NO_COSTS = 'COSTI: non indicate nella scheda';
