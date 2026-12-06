@@ -1,4 +1,5 @@
 import type { BrowserContext } from 'playwright';
+import type { PageOptions } from '../sources/paging.js';
 
 /**
  * Lo slug di una città dell'elenco (`src/config/cities.ts`).
@@ -47,8 +48,8 @@ export interface Source {
   name: string;
   /** URL di ricerca già filtrato e ordinato per "più recenti". */
   buildUrl(p: SearchProfile): string;
-  /** Apre la pagina, estrae la prima pagina di risultati. */
-  fetch(p: SearchProfile, ctx: BrowserContext): Promise<Listing[]>;
+  /** Apre le pagine di risultati (una sola senza `opts.maxPages`), vedi `sources/paging.ts`. */
+  fetch(p: SearchProfile, ctx: BrowserContext, opts?: PageOptions): Promise<Listing[]>;
 }
 
 /**

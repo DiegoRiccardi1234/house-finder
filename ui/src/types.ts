@@ -65,7 +65,7 @@ export interface GeoPoint {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso' | 'info';
   reason: string;
   at: string;
 }
@@ -96,6 +96,26 @@ export interface StoredListing {
   /** Calcolati dal server: minuti a piedi fino al riferimento (percorso OSM o stima dalla linea d'aria). */
   walkMin?: number | null;
   walkEstimated?: boolean;
+  /** Il conto al mese col budget tutto compreso. */
+  cost?: MonthlyCost | null;
+  /** Coi mezzi fino al riferimento (orari GTT, Transitous). */
+  transit?: { min: number; transfers: number; lines: string[] } | null;
+  /** Km fuori dall'area disegnata: resta perché vicina a piedi o coi mezzi. */
+  outsideKm?: number;
+  /** I tuoi appunti. */
+  note?: { text: string; at: string } | null;
+  /** Aggiunto da te incollando il link. */
+  addedByUser?: boolean;
+  /** Solo sugli aggiunti da te: la regola che lo scarterebbe. */
+  warning?: string;
+}
+
+export interface MonthlyCost {
+  affitto: number;
+  spese: number | null;
+  utenze: number;
+  totale: number;
+  sopra: number;
 }
 
 export interface ChannelMeta {
@@ -268,6 +288,25 @@ export interface Profile {
   notes: string;
   tenant?: Tenant | null;
   askThreshold?: number;
+  budget?: Budget | null;
+  commute?: Commute | null;
+  /** AAAA-MM-GG. */
+  ingresso?: string | null;
+}
+
+/** Al mese tutto compreso: affitto + spese condominiali + utenze stimate. */
+export interface Budget {
+  totale: number;
+  utenze: number;
+  /** % su affitto + spese oltre cui si scarta; sotto, avviso «sopra budget». */
+  tolleranza: number;
+}
+
+export interface Commute {
+  aPiediMax: number;
+  mezziMax: number;
+  cambiMax: number;
+  arrivo: string;
 }
 
 export interface ProfileState {

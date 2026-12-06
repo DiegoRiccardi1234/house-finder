@@ -1,6 +1,7 @@
-import type { GeoPoint, Listing, Source } from '../core/types.js';
+import type { GeoPoint, Listing, SearchProfile, Source } from '../core/types.js';
 import { SUBITO_IMG_RULE } from '../core/img-fetch.js';
 import { gotoResilient, assertNotBlocked } from './page-utils.js';
+import { paginate } from './paging.js';
 import { readNextData } from './nextdata.js';
 
 import { cityPath } from '../config/cities.js';
@@ -120,7 +121,7 @@ export function parseNextData(data: SubitoNextData | null): Listing[] {
   return listings;
 }
 
-export const subito: Source = {
+export const subito: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'subito',
 
   buildUrl(p) {
@@ -138,15 +139,22 @@ export const subito: Source = {
     return `${base}?${q.toString()}`;
   },
 
-  async fetch(p, ctx) {
+  /** Verificato dal vivo il 06/12: `&o=2` = seconda pagina, 30 annunci l'una. */
+  pageUrl(p: SearchProfile, n: number) {
+    return n > 1 ? `${this.buildUrl(p)}&o=${n}` : this.buildUrl(p);
+  },
+
+  async fetch(p, ctx, opts) {
     const page = await ctx.newPage();
     try {
-      await gotoResilient(page, this.buildUrl(p));
-      await page.waitForTimeout(1200);
-      await assertNotBlocked(page); // blocco anti-bot → errore esplicito, non "0 risultati"
-      const data = await readNextData<SubitoNextData>(page);
-      if (!data) throw new Error('subito: __NEXT_DATA__ assente (struttura cambiata o blocco silenzioso)');
-      return parseNextData(data);
+      return await paginate(async (n) => {
+        await gotoResilient(page, subito.pageUrl(p, n));
+        await page.waitForTimeout(1200);
+        await assertNotBlocked(page); // blocco anti-bot → errore esplicito, non "0 risultati"
+        const data = await readNextData<SubitoNextData>(page);
+        if (!data) throw new Error('subito: __NEXT_DATA__ assente (struttura cambiata o blocco silenzioso)');
+        return parseNextData(data);
+      }, opts);
     } finally {
       await page.close();
     }

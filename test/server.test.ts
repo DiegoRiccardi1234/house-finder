@@ -369,3 +369,59 @@ test('RunManager: errore anche sincrono termina la run e rimuove il riepilogo pr
   assert.deepEqual(events.at(-1), { type: 'state', status: manager.status() });
   unsubscribe();
 });
+
+test('PATCH note: salva, toglie, 404/400/415, bloccato durante la scansione; la scansione dopo non lo perde', async () => {
+  const { dir, app, store } = await setup();
+  try {
+    const ok = await request(app).patch('/api/listings/immobiliare:1/note').send({ text: '  Bagno rifatto, cucina piccola  ' });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.note.text, 'Bagno rifatto, cucina piccola');
+    assert.equal(ok.body.status, 'new', 'gli appunti non cambiano lo stato');
+    const reloaded = await ListingStore.load(join(dir, 'listings.json'));
+    assert.equal(reloaded.get('immobiliare:1')?.note?.text, 'Bagno rifatto, cucina piccola');
+    // Una scansione che rivede l'annuncio non cancella gli appunti.
+    store.upsert(L('1', { title: 'Casa 1 aggiornata' }), '2026-07-14T00:00:00.000Z');
+    assert.equal(store.get('immobiliare:1')?.note?.text, 'Bagno rifatto, cucina piccola');
+    const cleared = await request(app).patch('/api/listings/immobiliare:1/note').send({ text: '' });
+    assert.equal(cleared.body.note, undefined);
+    assert.equal((await request(app).patch('/api/listings/nope:0/note').send({ text: 'x' })).status, 404);
+    assert.equal((await request(app).patch('/api/listings/immobiliare:1/note').send({ text: 'x'.repeat(2001) })).status, 400);
+    assert.equal((await request(app).patch('/api/listings/immobiliare:1/note').set('Content-Type', 'text/plain').send('x')).status, 415);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+
+  const dir2 = await mkdtemp(join(tmpdir(), 'tc-note-run-'));
+  try {
+    const store2 = await ListingStore.load(join(dir2, 'listings.json'));
+    let release: (s: RunSummary) => void = () => {};
+    const pending = new Promise<RunSummary>((r) => (release = r));
+    const app2 = createApp({ store: store2, profileConfigured: () => true, runPipeline: () => pending });
+    assert.equal((await request(app2).post('/api/runs').send({ channels: ['email'] })).status, 202);
+    assert.equal((await request(app2).patch('/api/listings/immobiliare:1/note').send({ text: 'x' })).status, 409);
+    release({ runId: 'x', channels: ['email'], results: [], startedAt: '', finishedAt: '' });
+    await pending;
+  } finally { await rm(dir2, { recursive: true, force: true }); }
+});
+
+test('POST /api/listings/add: link riconosciuto parte come una scansione; altri link 400; una alla volta', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tc-add-'));
+  try {
+    const store = await ListingStore.load(join(dir, 'listings.json'));
+    const urls: string[] = [];
+    let release: (s: RunSummary) => void = () => {};
+    const pending = new Promise<RunSummary>((r) => (release = r));
+    const app = createApp({ store, profileConfigured: () => true, addListing: (url) => { urls.push(url); return pending; } });
+    const bad = await request(app).post('/api/listings/add').send({ url: 'https://www.facebook.com/groups/1/posts/2' });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.code, 'UNSUPPORTED_LINK');
+    assert.match(bad.body.error, /Facebook/);
+    assert.equal((await request(app).post('/api/listings/add').send({ url: 'https://www.idealista.it/affitto-case/torino/' })).status, 400);
+    const ok = await request(app).post('/api/listings/add').send({ url: 'https://www.idealista.it/immobile/23751847/?xtmc=1' });
+    assert.equal(ok.status, 202);
+    assert.equal(ok.body.source, 'idealista');
+    assert.deepEqual(urls, ['https://www.idealista.it/immobile/23751847/']);
+    assert.equal((await request(app).post('/api/listings/add').send({ url: 'https://www.subito.it/appartamenti/x-torino-670641153.htm' })).status, 409);
+    assert.equal((await request(app).post('/api/runs').send({ channels: ['email'] })).status, 409, 'niente scansione mentre si aggiunge');
+    release({ runId: 'x', channels: ['idealista'], results: [], startedAt: '', finishedAt: '' });
+    await pending;
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

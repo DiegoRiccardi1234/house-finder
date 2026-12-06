@@ -80,9 +80,68 @@ export interface Profile {
    * «Da chiedere» invece di essere scartato.
    */
   askThreshold?: number;
+  /** Quanto si può spendere al mese tutto compreso (vedi `core/budget.ts`). Assente = valgono i tetti delle ricerche. */
+  budget?: Budget | null;
+  /** Fin dove ci si sposta per arrivare al riferimento (vedi `core/transit.ts`). */
+  commute?: Commute | null;
+  /** Da quando serve la casa (AAAA-MM-GG): l'AI premia chi si libera in quel periodo, non scarta nessuno. */
+  ingresso?: string | null;
+}
+
+/** Budget al mese tutto compreso: affitto + spese condominiali + utenze stimate. */
+export interface Budget {
+  totale: number;
+  /** Luce, gas, internet, rifiuti: l'annuncio non le dice, si stimano. */
+  utenze: number;
+  /** Quanto si può sforare (%, su affitto + spese) restando visibili con un avviso. */
+  tolleranza: number;
+}
+
+/**
+ * Fin dove ci si sposta: fuori dall'area disegnata un annuncio resta se è entro questi minuti a
+ * piedi, o coi mezzi con al massimo `cambiMax` cambi, arrivando all'ora `arrivo` di un giorno feriale.
+ */
+export interface Commute {
+  aPiediMax: number;
+  mezziMax: number;
+  cambiMax: number;
+  /** «HH:MM». */
+  arrivo: string;
 }
 
 export const DEFAULT_ASK_THRESHOLD = 70;
+/** Valori proposti quando li si attiva dall'app (quelli scelti da Diego il 06/12). */
+export const DEFAULT_BUDGET: Budget = { totale: 750, utenze: 70, tolleranza: 10 };
+export const DEFAULT_COMMUTE: Commute = { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' };
+
+const num = (v: unknown, lo: number, hi: number): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : null;
+
+export function cleanBudget(v: unknown): Budget | null {
+  const b = v as Partial<Budget> | null;
+  const totale = num(b?.totale, 50, 20000);
+  if (!b || totale == null) return null;
+  return { totale, utenze: num(b.utenze, 0, 2000) ?? DEFAULT_BUDGET.utenze, tolleranza: num(b.tolleranza, 0, 50) ?? DEFAULT_BUDGET.tolleranza };
+}
+
+export function cleanCommute(v: unknown): Commute | null {
+  const c = v as Partial<Commute> | null;
+  if (!c || typeof c !== 'object') return null;
+  const arrivo = typeof c.arrivo === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(c.arrivo) ? c.arrivo : DEFAULT_COMMUTE.arrivo;
+  return {
+    aPiediMax: num(c.aPiediMax, 0, 120) ?? DEFAULT_COMMUTE.aPiediMax,
+    mezziMax: num(c.mezziMax, 0, 120) ?? DEFAULT_COMMUTE.mezziMax,
+    cambiMax: num(c.cambiMax, 0, 5) ?? DEFAULT_COMMUTE.cambiMax,
+    arrivo,
+  };
+}
+
+/** Una data AAAA-MM-GG vera, o niente. */
+export function cleanDate(v: unknown): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v ? null : v;
+}
 
 export const EMPTY_PROFILE: Profile = { searches: [], zones: [], musts: [], notes: '' };
 
@@ -137,6 +196,12 @@ export function normalizeProfile(saved: Partial<Profile>): Profile {
   if (typeof saved.askThreshold === 'number' && saved.askThreshold >= 0 && saved.askThreshold <= 100) {
     out.askThreshold = Math.round(saved.askThreshold);
   }
+  const budget = cleanBudget(saved.budget);
+  if (budget) out.budget = budget;
+  const commute = cleanCommute(saved.commute);
+  if (commute) out.commute = commute;
+  const ingresso = cleanDate(saved.ingresso);
+  if (ingresso) out.ingresso = ingresso;
   return out;
 }
 
@@ -350,7 +415,8 @@ export function renderCriteria(p: Profile): string {
   if (cities.length) out.push(`CITTÀ: ${cities.join(' oppure ')}.`, '');
 
   if (p.searches.length) {
-    out.push('BUDGET (affitto mensile — sono i tetti, meglio sotto):');
+    // Col budget tutto compreso i tetti d'affitto delle ricerche non valgono più: li sostituisce lui.
+    out.push(p.budget ? 'RICERCHE:' : 'BUDGET (affitto mensile — sono i tetti, meglio sotto):');
     for (const s of p.searches) {
       const stanze =
         s.minRooms && s.maxRooms
@@ -360,9 +426,42 @@ export function renderCriteria(p: Profile): string {
           : s.minRooms
             ? ` (almeno ${s.minRooms} locali)`
             : '';
-      out.push(`- ${s.label}: ≤ ${s.maxPrice}€${stanze}`);
+      out.push(p.budget ? `- ${s.label}${stanze}` : `- ${s.label}: ≤ ${s.maxPrice}€${stanze}`);
     }
     out.push('');
+  }
+
+  if (p.budget) {
+    const b = p.budget;
+    out.push(
+      `BUDGET TUTTO COMPRESO: ${b.totale}€ al mese = affitto + spese condominiali + utenze (luce, gas, internet: stima ${b.utenze}€).`,
+      `- Affitto + spese entro ${b.totale - b.utenze}€: nel budget. Fino al ${b.tolleranza}% sopra: casa ancora valida, abbassa il voto di poco (qualche punto, in proporzione) e scrivilo nei contro.`,
+      "- Questo budget è il «tetto»: vale più di quanto dicono note e irrinunciabili sul prezzo (oltre la tolleranza le case le scarta già l'app).",
+      "- Spese condominiali non scritte: metti «spese da chiedere» nei contro, non inventarle.",
+      '',
+    );
+  }
+
+  if (p.commute) {
+    const c = p.commute;
+    const cambi = c.cambiMax === 0 ? 'senza cambi' : c.cambiMax === 1 ? 'con al massimo 1 cambio' : `con al massimo ${c.cambiMax} cambi`;
+    out.push(
+      `SPOSTAMENTI fino al riferimento: a piedi fino a ${c.aPiediMax} min, oppure coi mezzi fino a ${c.mezziMax} min ${cambi} (arrivo alle ${c.arrivo} di un giorno feriale).`,
+      "- Usa i minuti A PIEDI e MEZZI calcolati dall'app quando ci sono; un solo mezzo diretto vale un po' più di un cambio.",
+      '- Se una delle due soglie è rispettata la casa è VICINA: non mettere la distanza a piedi né un cambio ammesso nei contro e non abbassare il voto per la distanza.',
+      '  Queste soglie valgono più di quanto dicono le note sulla distanza a piedi.',
+      '',
+    );
+  }
+
+  if (p.ingresso) {
+    const [y, m, d] = p.ingresso.split('-');
+    out.push(
+      `INGRESSO: la casa serve dal ${d}/${m}/${y}. Disponibile da circa un mese prima fino a un mese dopo = pro.`,
+      `- «Libero subito» o disponibile molto prima: contro («potrebbe non aspettare fino al ${d}/${m}»), ma non scartare.`,
+      '- Disponibile oltre due mesi dopo: contro. Disponibilità non scritta: non dire niente.',
+      '',
+    );
   }
 
   if (p.tenant) out.push(...renderTenant(p.tenant), '');

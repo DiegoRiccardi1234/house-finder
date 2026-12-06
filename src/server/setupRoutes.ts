@@ -276,7 +276,7 @@ export function createSetupRouter(jobs: JobManager, onProfileSaved?: (p: Profile
       });
 
     // Chi cerca casa e soglia passano dallo stesso normalizzatore della lettura da disco.
-    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold });
+    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso });
     const profile: Profile = {
       searches,
       zones,
@@ -284,6 +284,9 @@ export function createSetupRouter(jobs: JobManager, onProfileSaved?: (p: Profile
       notes: typeof b.notes === 'string' ? b.notes : '',
       ...(extra.tenant ? { tenant: extra.tenant } : {}),
       ...(extra.askThreshold != null ? { askThreshold: extra.askThreshold } : {}),
+      ...(extra.budget ? { budget: extra.budget } : {}),
+      ...(extra.commute ? { commute: extra.commute } : {}),
+      ...(extra.ingresso ? { ingresso: extra.ingresso } : {}),
     };
 
     await saveProfile(profile);

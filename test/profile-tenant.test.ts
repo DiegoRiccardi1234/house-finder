@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { ListingStore } from '../src/core/store.js';
 import { createApp } from '../src/server/app.js';
 import { invalidateProfile, normalizeProfile, renderCriteria, type Profile } from '../src/config/profile.js';
-import { mergeProposal } from '../src/agent/service.js';
+import { mergeProposal, ProfileProposalSchema } from '../src/agent/service.js';
 
 /**
  * I campi nuovi del profilo (chi cerca casa, area, riferimento, soglia) si perdevano in tre punti:
@@ -80,8 +80,15 @@ test('PUT /api/config/profile salva i campi nuovi e riapplica le regole', async 
       musts: [], notes: '',
       tenant: { occupazione: 'lavoratore', fumatore: false },
       askThreshold: 75,
+      budget: { totale: 750, utenze: 70, tolleranza: 10 },
+      commute: { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' },
+      ingresso: '2027-01-01',
     });
     assert.equal(res.status, 200);
+    assert.deepEqual(res.body.profile.budget, { totale: 750, utenze: 70, tolleranza: 10 });
+    assert.equal(res.body.profile.commute.mezziMax, 25);
+    assert.equal(res.body.profile.ingresso, '2027-01-01');
+    assert.match(res.body.generated, /BUDGET TUTTO COMPRESO: 750€/);
     assert.equal(res.body.profile.searches[0].tipo, 'bilocale');
     assert.equal(res.body.profile.tenant.occupazione, 'lavoratore');
     assert.equal(res.body.profile.askThreshold, 75);
@@ -98,4 +105,18 @@ test('PUT /api/config/profile salva i campi nuovi e riapplica le regole', async 
     invalidateProfile();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('proposta dell\'agente: budget, spostamenti e ingresso (assenti = restano, null = tolti)', () => {
+  const current: Profile = {
+    searches: [], zones: [], musts: [], notes: '',
+    budget: { totale: 750, utenze: 70, tolleranza: 10 }, commute: { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' }, ingresso: '2027-01-01',
+  };
+  const kept = mergeProposal(current, { searches: [], zones: [], musts: [], notes: '' });
+  assert.deepEqual([kept.budget, kept.commute, kept.ingresso], [current.budget, current.commute, current.ingresso]);
+  const changed = mergeProposal(current, { searches: [], zones: [], musts: [], notes: '', budget: { totale: 800, utenze: 70, tolleranza: 5 }, commute: null, ingresso: '2027-02-01' });
+  assert.equal(changed.budget?.totale, 800);
+  assert.equal(changed.commute, undefined);
+  assert.equal(changed.ingresso, '2027-02-01');
+  assert.equal(ProfileProposalSchema.safeParse({ searches: [], zones: [], musts: [], notes: '', commute: { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '9' } }).success, false);
 });

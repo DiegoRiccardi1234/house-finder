@@ -6,6 +6,70 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-06
+
+### Added
+
+- More than one page per portal. Each scan read only the newest page of each portal: on Immobiliare
+  25 of about 500 results, on Idealista 30 regardless of the rooms you search. Six Idealista listings
+  found by hand (one 5 minutes on foot from work) had never entered the archive. Now Subito (`&o=N`),
+  Immobiliare (`&pag=N`) and Idealista (`lista-N.htm`, with the rooms filter) are read page after page,
+  newest first. The first time, each search is read to the end (up to 12 pages, even past listings
+  already in the archive, which held only page 1); after that, until a whole page is already known, up
+  to 6 pages. Changing a search (for example a higher budget) reads it to the end again.
+  An error on a later page keeps the pages already read. The log says which pages were read and why
+  it stopped.
+- All-inclusive monthly budget (optional, from the app and from the assistant). Rent + condominium
+  fees + an estimate for utilities: within budget nothing changes; a little above (default 10%) the
+  home stays visible with "+N € sopra budget" and the AI lowers the score; beyond that it is dismissed
+  with the sum written out. Fees are read from the listing ("70 €/mese", "incluse", "600 annue",
+  "250 inverno / 150 estate", "40-45"); unknown fees are never invented, and fees that already cover
+  electricity and gas are not counted twice. With a budget, portals are read up to its upper limit.
+  Condominium fees written by the portal win over the AI summary: Immobiliare shows them only on the
+  listing page, so that page is now opened for new listings that reach the AI and, once, for visible
+  ones read before (up to 30 per scan); monthly and yearly items are added up ("€ 70/mese · € 720/anno"
+  = 130 € a month).
+- Public transport with Transitous (official GTT timetables, free, no key). For homes with a precise
+  position the app computes the minutes to the reference point on a weekday, arriving at the time
+  you choose. A home outside the drawn area stays visible if it is within your walking minutes or
+  your transit minutes with at most N changes (default 30 on foot, 25 by transit, 1 change, arrival
+  09:00, all editable). The card shows "19 min coi mezzi: 4N · nessun cambio" and a "fuori area" badge.
+  For a precise position, the card also links the same trip on Google Maps (a link you open; nothing is
+  sent by the app).
+  Transit minutes go to the scoring AI too: within either limit the home counts as close, whatever the
+  notes say about walking distance, and a score given before the transit minutes were known is redone
+  (up to 10 per scan, best first). A "no route" answer is remembered, homes outside the area farther
+  than transit can cover are not asked, and the nearest are asked first (60 per scan). Up to 100
+  addresses and 100 walking routes per scan (was 60), so the many new listings of the first scan get a
+  position sooner.
+- Move-in date (optional): the AI rewards homes free around that date and notes "libero subito" as a
+  con; nothing is dismissed. The card shows "Libero: …" when the listing says it.
+- Your notes on each card ("I tuoi appunti"), saved with an explicit button, kept across scans,
+  searchable in the list, readable by the assistant and the chat but never sent to the scoring AI.
+- Add a listing by pasting its link (Subito, Immobiliare, Idealista). It is read like a scanned one
+  (photos, score, position, minutes) and is never hidden by the rules: a reason that would dismiss it
+  appears as a warning. A link already in the archive is brought back among the visible listings.
+  Facebook links are not supported yet.
+- The assistant (MCP) can propose budget, transport and move-in date; as before, they apply only when
+  you confirm them in the app, and the proposal shows them in plain words.
+
+### Changed
+
+- Facebook posts without a price are dismissed ("ask the author if it interests you"), after the other
+  rules, so a removal service or a three-room flat keeps its own reason. Marketplace prices below
+  100 € count as missing.
+- Facebook titles skip the long date line ("Lunedì 30 novembre 2026 alle ore 13:27"), "Autore" and the
+  "Name · 2 sett" prefix.
+- The same home on two portals: with the same street, sizes may differ by up to 30% (portals measure
+  differently: via Caboto, 25 m² on Subito and 20 m² on Immobiliare). Matching by distance alone keeps
+  the 10% limit.
+
+### Fixed
+
+- "Soggiorni brevi" / "brevi soggiorni" are recognised as short stays.
+- A duplicate's reason said "you already dismissed it on Immobiliare" while that copy was visible, and
+  the card lost "Pubblicato anche"; both now follow the copy that is actually kept.
+
 ## [1.9.13] - 2026-12-04
 
 ### Added

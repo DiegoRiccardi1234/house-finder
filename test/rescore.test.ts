@@ -61,3 +61,15 @@ test('store: una nuova scansione non cancella i minuti a piedi né i minuti noti
   assert.deepEqual(again.walk, { min: 14, m: 1081, pair: 'p' });
   assert.equal(again.scoredWalkMin, 14);
 });
+
+test('rescoreTargets: minuti coi mezzi arrivati dopo il voto (1.10.0)', () => {
+  const walk = { min: 40, m: 3200, pair: 'p' };
+  const transit = (min: number) => ({ min, transfers: 0, lines: ['bus 1511'], pair: 't' });
+  const list = [
+    rec('massena', { walk, scoredWalkMin: 40, transit: transit(14) }), // votato senza mezzi: si rifà
+    rec('fatto', { walk, scoredWalkMin: 40, transit: transit(14), scoredTransitMin: 14 }),
+    rec('cambiato', { walk, scoredWalkMin: 40, transit: transit(24), scoredTransitMin: 14 }),
+    rec('senzamezzi', { walk, scoredWalkMin: 40 }),
+  ];
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key).sort(), ['cambiato', 'massena']);
+});

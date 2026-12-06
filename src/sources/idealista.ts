@@ -1,5 +1,6 @@
 import type { BrowserContext } from 'playwright';
-import type { Listing, Source } from '../core/types.js';
+import type { Listing, SearchProfile, Source } from '../core/types.js';
+import { paginate } from './paging.js';
 import { gotoResilient, autoScroll, assertNotBlocked } from './page-utils.js';
 import { matches } from '../core/match.js';
 import { cityPath, isKnownCity } from '../config/cities.js';
@@ -112,57 +113,83 @@ async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: st
         .filter(Boolean);
       const professional = (document.querySelector('.professional-name') as HTMLElement | null)?.innerText ?? null;
       const name = (document.querySelector('.advertiser-name') as HTMLElement | null)?.innerText ?? null;
-      return { desc, feats, professional, name };
+      // «Spese condominiali: 70 €/mese», «Cauzione: 2 mesi» (visto il 06/12): l'AI ne fa il campo spese.
+      const costs = (document.querySelector('.price-features__container') as HTMLElement | null)?.innerText ?? '';
+      return { desc, feats, professional, name, costs };
     });
     const scheda = detail.feats.length ? `SCHEDA: ${detail.feats.join(' · ')}` : '';
-    const out = [detail.desc, scheda].filter(Boolean).join('\n');
+    const costi = detail.costs.trim() ? `COSTI: ${detail.costs.replace(/\s+/g, ' ').trim()}` : '';
+    const out = [detail.desc, scheda, costi].filter(Boolean).join('\n');
     return { text: out || null, advertiser: idealistaAdvertiser(detail.professional, detail.name) };
   } finally {
     await page.close();
   }
 }
 
-export const idealista: Source = {
+/** Lo slug dei locali di Idealista, solo per un numero preciso (1-4, o 5 e più). */
+export function roomsSlug(p: Pick<SearchProfile, 'minRooms' | 'maxRooms'>): string | null {
+  const lo = p.minRooms ?? null, hi = p.maxRooms ?? null;
+  if (lo == null) return null;
+  if (lo >= 5 && (hi == null || hi >= 5)) return '5-locali-o-piu';
+  if (lo !== hi) return null;
+  return ({ 1: 'monolocali-1', 2: 'bilocali-2', 3: 'trilocali-3', 4: 'quadrilocali-4' } as Record<number, string>)[lo] ?? null;
+}
+
+export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'idealista',
 
   buildUrl(p) {
-    const base = `https://www.idealista.it/${cityPath(p.city, 'idealista')}`;
-    const price = p.maxPrice ? `con-prezzo_${p.maxPrice}/` : '';
-    return `${base}${price}?ordine=pubblicazione-desc`;
+    return idealista.pageUrl(p, 1);
   },
 
-  async fetch(p, ctx) {
+  /**
+   * Verificati dal vivo il 06/12 (link della pagina, non indovinati): `lista-2.htm` = seconda pagina
+   * (30 annunci l'una), `con-prezzo_750,bilocali-2/` = filtro locali (Torino ≤750: da 465 a 244).
+   * Il filtro si mette solo per un numero di locali preciso: più valori insieme non sono provati.
+   */
+  pageUrl(p: SearchProfile, n: number) {
+    const base = `https://www.idealista.it/${cityPath(p.city, 'idealista')}`;
+    const filters = [p.maxPrice ? `con-prezzo_${p.maxPrice}` : null, roomsSlug(p)].filter(Boolean).join(',');
+    const page = n > 1 ? `lista-${n}.htm` : '';
+    return `${base}${filters ? `${filters}/` : ''}${page}?ordine=pubblicazione-desc`;
+  },
+
+  async fetch(p, ctx, opts) {
     const page = await ctx.newPage();
     let listings: Listing[];
     try {
-      await gotoResilient(page, this.buildUrl(p));
-      await assertNotBlocked(page); // Idealista blocca via DataDome: errore esplicito, non "0 risultati"
-      await autoScroll(page); // le thumbnail sono lazy
-      const raw: RawCard[] = await page.evaluate(() => {
-        const cards = Array.from(document.querySelectorAll('article.item'));
-        return cards.map((el) => {
-          const link = el.querySelector('a.item-link');
-          const href = link?.getAttribute('href') ?? null;
-          const title = (link?.getAttribute('title') || link?.textContent || '').replace(/\s+/g, ' ').trim();
-          const priceText = (el.querySelector('.item-price')?.textContent || '').replace(/\s+/g, ' ').trim();
-          const details = Array.from(el.querySelectorAll('.item-detail-char .item-detail'))
-            .filter((d) => !d.classList.contains('txt-highlight-red')) // scarta il tempo-mezzi
-            .map((d) => (d.textContent || '').replace(/\s+/g, ' ').trim());
-          const descEl = el.querySelector('.item-description');
-          const description = descEl ? (descEl.textContent || '').replace(/\s+/g, ' ').trim() : null;
-          const imgEl = el.querySelector('img');
-          const img = imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src') || null;
-          const agency = el.querySelector('.logo-branding img')?.getAttribute('alt') || null;
-          return { id: el.getAttribute('data-element-id'), href, title, priceText, details, description, img, agency };
+      listings = await paginate(async (n) => {
+        await gotoResilient(page, idealista.pageUrl(p, n));
+        await assertNotBlocked(page); // Idealista blocca via DataDome: errore esplicito, non "0 risultati"
+        await autoScroll(page); // le thumbnail sono lazy
+        const raw: RawCard[] = await page.evaluate(() => {
+          const cards = Array.from(document.querySelectorAll('article.item'));
+          return cards.map((el) => {
+            const link = el.querySelector('a.item-link');
+            const href = link?.getAttribute('href') ?? null;
+            const title = (link?.getAttribute('title') || link?.textContent || '').replace(/\s+/g, ' ').trim();
+            const priceText = (el.querySelector('.item-price')?.textContent || '').replace(/\s+/g, ' ').trim();
+            const details = Array.from(el.querySelectorAll('.item-detail-char .item-detail'))
+              .filter((d) => !d.classList.contains('txt-highlight-red')) // scarta il tempo-mezzi
+              .map((d) => (d.textContent || '').replace(/\s+/g, ' ').trim());
+            const descEl = el.querySelector('.item-description');
+            const description = descEl ? (descEl.textContent || '').replace(/\s+/g, ' ').trim() : null;
+            const imgEl = el.querySelector('img');
+            const img = imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src') || null;
+            const agency = el.querySelector('.logo-branding img')?.getAttribute('alt') || null;
+            return { id: el.getAttribute('data-element-id'), href, title, priceText, details, description, img, agency };
+          });
         });
-      });
-      listings = mapCards(raw);
+        // Oltre l'ultima pagina Idealista non ha card: è la fine, non una struttura cambiata.
+        return n > 1 && !raw.length ? [] : mapCards(raw);
+      }, opts);
     } finally {
       await page.close();
     }
 
     // Ibrido: testo completo dalla pagina dettaglio per gli annunci in target (cap). Non bloccante.
-    const targets = listings.filter((l) => matches(l, p)).slice(0, DETAIL_CAP);
+    // Solo i nuovi: i già visti hanno il testo completo in archivio (`mergeListing` tiene il più lungo).
+    const targets = listings.filter((l) => matches(l, p) && !opts?.isKnown?.(l)).slice(0, DETAIL_CAP);
     for (const l of targets) {
       const full = await fetchDetail(ctx, l.url).catch(() => null);
       if (full?.text) l.desc = full.text;

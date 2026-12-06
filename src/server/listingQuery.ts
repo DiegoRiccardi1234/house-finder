@@ -141,7 +141,7 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
       if (!hay.includes(city)) return false;
     }
     if (text) {
-      const hay = `${r.listing.title} ${r.listing.zone ?? ''} ${r.listing.desc ?? ''} ${r.fields?.zona ?? ''} ${r.fields?.indirizzo ?? ''}`.toLowerCase();
+      const hay = `${r.listing.title} ${r.listing.zone ?? ''} ${r.listing.desc ?? ''} ${r.fields?.zona ?? ''} ${r.fields?.indirizzo ?? ''} ${r.note?.text ?? ''}`.toLowerCase();
       if (!hay.includes(text)) return false;
     }
 

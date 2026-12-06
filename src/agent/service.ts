@@ -21,6 +21,11 @@ export const ProfileProposalSchema = z.object({
   zones: z.array(z.object({ city: z.string().min(1).max(100), keep: z.array(z.string().max(200)).max(100), avoid: z.array(z.string().max(200)).max(100) }).strict()).max(100),
   musts: z.array(z.string().min(1).max(500)).max(100),
   notes: z.string().max(30_000),
+  // Facoltativi: assente = resta quello di adesso; null = tolto. Chiesto da Diego il 06/12: tutto
+  // ciò che si imposta dall'app si può proporre anche dall'agente (e resta una proposta da confermare).
+  budget: z.object({ totale: z.number().int().min(50).max(20000), utenze: z.number().int().min(0).max(2000), tolleranza: z.number().int().min(0).max(50) }).strict().nullable().optional(),
+  commute: z.object({ aPiediMax: z.number().int().min(0).max(120), mezziMax: z.number().int().min(0).max(120), cambiMax: z.number().int().min(0).max(5), arrivo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).strict().nullable().optional(),
+  ingresso: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 }).strict();
 /**
  * Una proposta dell'agente copre ricerche, zone, irrinunciabili e note. Tutto il resto del
@@ -28,8 +33,9 @@ export const ProfileProposalSchema = z.object({
  * si conserva quello che c'è, altrimenti confermare una proposta lo cancellerebbe.
  */
 export function mergeProposal(current: Profile, proposal: z.infer<typeof ProfileProposalSchema>): Profile {
+  const { budget, commute, ingresso, ...rest } = proposal;
   const out: Profile = {
-    ...proposal,
+    ...rest,
     zones: proposal.zones.map((z) => {
       const prev = current.zones.find((c) => c.city === z.city);
       return { ...z, ...(prev?.area ? { area: prev.area } : {}), ...(prev?.riferimento ? { riferimento: prev.riferimento } : {}) };
@@ -37,6 +43,11 @@ export function mergeProposal(current: Profile, proposal: z.infer<typeof Profile
   };
   if (current.tenant) out.tenant = current.tenant;
   if (current.askThreshold != null) out.askThreshold = current.askThreshold;
+  const pick = <T>(proposed: T | null | undefined, now: T | null | undefined): T | null => (proposed === undefined ? now ?? null : proposed);
+  const b = pick(budget, current.budget), c = pick(commute, current.commute), i = pick(ingresso, current.ingresso);
+  if (b) out.budget = b;
+  if (c) out.commute = c;
+  if (i) out.ingresso = i;
   // Una città che la proposta non nomina perde le zone, ma non l'area disegnata a mano.
   for (const prev of current.zones) {
     if ((prev.area || prev.riferimento) && !out.zones.some((z) => z.city === prev.city)) {
@@ -101,6 +112,12 @@ function safeRecord(row: StoredListing, detail: boolean): Record<string, unknown
       desc: (row.listing.desc ?? '').slice(0, detail ? 30_000 : 600) },
     ai: row.ai, fields: row.fields, channel: row.channel, firstSeen: row.firstSeen,
     lastSeen: row.lastSeen, status: row.status,
+    // Da leggere, mai da scrivere: gli appunti sono dell'utente.
+    ...(row.note ? { note: row.note.text } : {}),
+    ...(row.cost ? { cost: row.cost } : {}),
+    ...(row.walk ? { walkMin: row.walk.min } : {}),
+    ...(row.transit ? { transit: { min: row.transit.min, transfers: row.transit.transfers, lines: row.transit.lines } } : {}),
+    ...(row.warning ? { warning: row.warning } : {}),
   };
 }
 

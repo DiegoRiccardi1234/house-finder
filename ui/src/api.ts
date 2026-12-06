@@ -149,6 +149,17 @@ export const api = {
       body: JSON.stringify({ status }),
     }).then((r) => json<StoredListing>(r)),
 
+  setNote: (key: string, text: string) =>
+    fetch(`/api/listings/${encodeURIComponent(key)}/note`, {
+      method: 'PATCH',
+      headers: jsonHeaders,
+      body: JSON.stringify({ text }),
+    }).then((r) => json<StoredListing>(r)),
+
+  /** Aggiunge un annuncio dal link: parte come una scansione (202) o spiega perché no. */
+  addListing: (url: string) =>
+    fetch('/api/listings/add', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ url }) }),
+
   startRun: (channels: string[]) =>
     fetch('/api/runs', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ channels }) }),
 

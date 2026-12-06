@@ -112,6 +112,14 @@ test('smartTitle: post gruppo salta autore + meta', () => {
   assert.match(smartTitle(post, { skipAuthor: true }), /Affittasi bilocale/);
 });
 
+test('smartTitle: data estesa, «Autore» e «Nome · 2 sett» attaccato al testo (titoli veri del 06/12)', () => {
+  assert.equal(smartTitle('Mario Rossi\nLunedì 30 novembre 2026 alle ore 13:27\nBilocale via Roma 600€', { skipAuthor: true }), 'Bilocale via Roma 600€');
+  assert.equal(smartTitle('Autore\nMonolocale arredato', { skipAuthor: true }), 'Monolocale arredato');
+  assert.equal(smartTitle('Rossella Laratro  · 1 gCiao ho una camera doppia', { skipAuthor: true }), 'Ciao ho una camera doppia');
+  assert.equal(smartTitle('Francesca Felaco · 2 h · Autore Per avere info prezzo', { skipAuthor: true }), 'Per avere info prezzo');
+  assert.equal(smartTitle('Bilocale arredato · 2 locali, 600 €', { skipAuthor: true }), 'Bilocale arredato · 2 locali, 600 €');
+});
+
 test('smartTitle: non salta se la prima riga è già contenuto', () => {
   assert.match(smartTitle('Bilocale in Crocetta 650€\naltro', { skipAuthor: true }), /Bilocale in Crocetta/);
 });

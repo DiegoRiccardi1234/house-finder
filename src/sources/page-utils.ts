@@ -1,8 +1,8 @@
-import type { Page } from 'playwright';
+import type { Page, Response } from 'playwright';
 
 /** Naviga in modo tollerante e prova a chiudere i banner cookie. */
-export async function gotoResilient(page: Page, url: string): Promise<void> {
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+export async function gotoResilient(page: Page, url: string): Promise<Response | null> {
+  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
 
   // Banner cookie: click best-effort, non blocca se non c'è.
   for (const label of ['Accetta tutto', 'Accetta', 'Accetto', 'Consenti', 'Accept', 'OK']) {
@@ -13,6 +13,7 @@ export async function gotoResilient(page: Page, url: string): Promise<void> {
     }
   }
   await page.waitForTimeout(1500);
+  return res;
 }
 
 /**

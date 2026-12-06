@@ -130,6 +130,19 @@ export function firstLine(text: string, max = 90): string {
 }
 
 const META = /^(·\s*)?(segui|follow|suggerit|iscriviti|partecipa|membro)\b/i;
+/**
+ * Righe che non sono il contenuto, viste il 06/12 come titolo: la data estesa del tooltip
+ * («Lunedì 30 novembre 2026 alle ore 13:27»), l'etichetta «Autore» e «Nome · 2 sett».
+ */
+const LONG_DATE =
+  /^(?:(?:luned|marted|mercoled|gioved|venerd)[iì]|sabato|domenica)?[\s,]*\d{1,2}\s+(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)(?:\s+\d{4})?(?:[\s,]+(?:alle(?:\s+ore)?\s+)?\d{1,2}[:.]\d{2})?\s*$/i;
+const BADGE = /^(?:autore(?:\s+principale)?|autrice|admin|amministrat\w*|moderat\w*|nuovo membro|top fan|fan più attiv\w*|esperto del gruppo)$/i;
+/**
+ * «Nome Cognome · 2 sett» in testa alla riga, a volte attaccato al testo del commento
+ * («Rossella Laratro · 1 gCiao ho una camera…», «Francesca Felaco · 2 h · Autore Per avere info»).
+ * Si toglie il prefisso e resta il contenuto. Unità dalla più lunga, perché sono attaccate.
+ */
+const NAME_TIME = /^[^\d€·\n]{2,60}?\s+·\s+\d+\s*(?:settimane|settimana|sett|giorni|giorno|gg|min|ore|h|g)\.?(?:\s*·\s*(?:autore|autrice|admin)\w*)?\s*/i;
 const TIMESTAMP = /^\d+\s*(h|g|gg|min|minut|ore?|settiman|sett|giorni?|d|sett\.)\b/i;
 const GREETING = /^(ciao+|salve|buongiorno|buon\s?giorno|buonasera|buona\s?sera|buonaserata|grazie|hey+|ehi|raga|ragazzi)[\s!,.]*$/i;
 const PRICE_ONLY = /^[€\s]*\d[\d.\s]*\s*€?\s*$/;
@@ -148,8 +161,8 @@ export function smartTitle(text: string, opts: { skipAuthor?: boolean; skipPrice
   if (!lines.length) return '';
   const start = opts.skipAuthor && lines.length > 1 && nameLike(lines[0]) ? 1 : 0;
   for (let i = start; i < lines.length; i++) {
-    const l = lines[i];
-    if (META.test(l) || TIMESTAMP.test(l)) continue;
+    const l = lines[i]!.replace(NAME_TIME, '').trim();
+    if (!l || META.test(l) || TIMESTAMP.test(l) || LONG_DATE.test(l) || BADGE.test(l)) continue;
     if (l.length <= 15 && GREETING.test(l)) continue; // salta i saluti brevi ("Ciao", "Salve")
     if (opts.skipPrice && PRICE_ONLY.test(l)) continue;
     if (l.length < 3) continue;

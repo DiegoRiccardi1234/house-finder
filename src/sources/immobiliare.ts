@@ -1,5 +1,7 @@
-import type { GeoPoint, Listing, Source } from '../core/types.js';
+import type { Page } from 'playwright';
+import type { GeoPoint, Listing, SearchProfile, Source } from '../core/types.js';
 import { gotoResilient, assertNotBlocked } from './page-utils.js';
+import { paginate } from './paging.js';
 import { readNextData } from './nextdata.js';
 
 import { cityPath } from '../config/cities.js';
@@ -110,7 +112,7 @@ export function parseNextData(data: ImmNextData | null): Listing[] {
   return listings;
 }
 
-export const immobiliare: Source = {
+export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'immobiliare',
 
   buildUrl(p) {
@@ -124,17 +126,61 @@ export const immobiliare: Source = {
     return `${base}?${q.toString()}`;
   },
 
-  async fetch(p, ctx) {
+  /** Verificato dal vivo il 06/12: `&pag=2` = seconda pagina, 25 annunci l'una. */
+  pageUrl(p: SearchProfile, n: number) {
+    return n > 1 ? `${this.buildUrl(p)}&pag=${n}` : this.buildUrl(p);
+  },
+
+  async fetch(p, ctx, opts) {
     const page = await ctx.newPage();
     try {
-      await gotoResilient(page, this.buildUrl(p));
-      await page.waitForTimeout(1200);
-      await assertNotBlocked(page); // blocco anti-bot → errore esplicito, non "0 risultati"
-      const data = await readNextData<ImmNextData>(page);
-      if (!data) throw new Error('immobiliare: __NEXT_DATA__ assente (struttura cambiata o blocco silenzioso)');
-      return parseNextData(data);
+      const listings = await paginate(async (n) => {
+        const res = await gotoResilient(page, immobiliare.pageUrl(p, n));
+        // Oltre l'ultima pagina Immobiliare risponde 404 (visto il 06/12, pag=9 di 8): fine dei risultati.
+        if (n > 1 && res?.status() === 404) return [];
+        await page.waitForTimeout(1200);
+        await assertNotBlocked(page); // blocco anti-bot → errore esplicito, non "0 risultati"
+        const data = await readNextData<ImmNextData>(page);
+        if (!data) throw new Error('immobiliare: __NEXT_DATA__ assente (struttura cambiata o blocco silenzioso)');
+        return parseNextData(data);
+      }, opts);
+      // Le spese condominiali non sono nell'elenco (verificato il 06/12): solo nella scheda. Si apre per
+      // i nuovi che arrivano all'AI, così il budget «tutto compreso» le conta (de Canal 31: 500 + 100).
+      const targets = opts?.wantsDetail ? listings.filter((l) => opts.wantsDetail!(l)).slice(0, DETAIL_CAP) : [];
+      for (const l of targets) {
+        const costi = await readImmobiliareCosts(page, l.url).catch(() => null); // non letta: spese da chiedere
+        if (costi) l.desc = [l.desc, costi].filter(Boolean).join('\n');
+      }
+      return listings;
     } finally {
       await page.close();
     }
   },
 };
+
+/** Schede aperte al massimo per scansione (una ~2 s). */
+export const DETAIL_CAP = 30;
+
+/** La riga «COSTI:» dalla scheda di un annuncio (spese, riscaldamento, disponibilità), o null. */
+export async function readImmobiliareCosts(page: Page, url: string): Promise<string | null> {
+  await gotoResilient(page, url);
+  await page.waitForTimeout(800);
+  await assertNotBlocked(page);
+  const d = await readNextData<{ props?: { pageProps?: { detailData?: { realEstate?: { properties?: Record<string, unknown>[] } } } } }>(page);
+  return immobiliareCosts(d?.props?.pageProps?.detailData?.realEstate?.properties?.[0]);
+}
+
+/** Le righe dei costi di Immobiliare in coda alla descrizione: l'AI ne fa spese e disponibilità. */
+export function immobiliareCosts(prop: Record<string, unknown> | undefined): string | null {
+  if (!prop) return null;
+  const costs = (prop.costs ?? {}) as Record<string, unknown>;
+  const out: string[] = [];
+  if (typeof costs.condominiumExpenses === 'string') out.push(`Spese condominiali: ${costs.condominiumExpenses}`);
+  if (typeof costs.heatingExpenses === 'string') out.push(`Spese riscaldamento: ${costs.heatingExpenses}`);
+  const deposit = costs.deposit ?? prop.deposit;
+  if (typeof deposit === 'string') out.push(`Cauzione: ${deposit}`);
+  const avail = prop.availability ?? costs.availability;
+  if (typeof avail === 'string') out.push(avail);
+  return out.length ? `COSTI: ${out.join(' · ')}` : null;
+}
+

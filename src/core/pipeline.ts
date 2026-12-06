@@ -1,8 +1,9 @@
 import type { GeoPoint, Listing } from './types.js';
 import { dedupKey, groupCityOf, textSignature } from './state.js';
 import { applyRules, checkRules, cityOf } from './rules.js';
+import { budgetLimits } from './budget.js';
 import { bboxOf, geocodeAddress, streetFromText } from './geocode.js';
-import { loadProfile, type Profile } from '../config/profile.js';
+import { loadProfile, type Commute, type Profile } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { matches, isResidential } from './match.js';
 import { ListingStore, type StoredListing } from './store.js';
@@ -12,6 +13,9 @@ import { cacheThumbs, isCachedThumb, pruneThumbs } from './thumbs.js';
 import { beginScoringTask, endScoringTask } from '../ai/endpoint-health.js';
 import { knownContact, paidServiceNames, publisherNote } from './contact.js';
 import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.js';
+import { transitKey, transitLabel, transitTrip, type TransitInfo } from './transit.js';
+import { haversineKm } from './geo.js';
+import { readImmobiliareCosts, DETAIL_CAP as IMM_DETAIL_CAP } from '../sources/immobiliare.js';
 
 /**
  * Pipeline importabile: raccoglie annunci dai canali, li de-duplica, li valuta con l'AI e
@@ -43,6 +47,11 @@ export interface RunOptions {
    * `false` = non calcolare (test, prove offline).
    */
   walk?: false | ((from: GeoPoint, to: { lat: number; lng: number }) => Promise<number | null>);
+  /**
+   * Come calcolare il viaggio coi mezzi. Default: Transitous (`core/transit.ts`).
+   * `false` = non calcolare (test, prove offline).
+   */
+  transit?: false | ((from: GeoPoint, to: { lat: number; lng: number }, c: Commute) => Promise<TransitInfo | 'none' | null>);
   /** Se aprire le pagine degli annunci spariti dai risultati per sapere se sono tolti. Default sì. */
   checkGone?: boolean;
 }
@@ -124,7 +133,7 @@ export async function ingest(
   listings: Listing[],
   channel: ChannelId,
   opts: RunOptions,
-  hints: { cityByKey?: Map<string, string> } = {},
+  hints: { cityByKey?: Map<string, string>; manual?: boolean } = {},
 ): Promise<RunResult> {
   const log = resolveLog(opts);
   const doScore = resolveScore(opts);
@@ -152,7 +161,8 @@ export async function ingest(
   // a fine ingest, arriva allo stesso esito perché guarda gli stessi dati.
   const preProfile = doScore && needAi.length ? loadProfile() : null;
   const preDismissed = new Set<string>();
-  if (preProfile) {
+  // Aggiunto a mano: lo si valuta sempre, qualunque cosa dicano le regole.
+  if (preProfile && !hints.manual) {
     // Inserzionisti già visti dichiararsi servizio a pagamento, in archivio o in questa raccolta.
     const paid = paidServiceNames([...store.all().map((r) => r.listing), ...unique]);
     for (const l of needAi) {
@@ -186,7 +196,7 @@ export async function ingest(
     const enriched = scoreTargets.map((l) => {
       const v = visions.get(dedupKey(l));
       // FOTO prima del testo: la descrizione si taglia a 1500 caratteri, e in coda andava persa.
-      return forAi(l, v, store.get(dedupKey(l))?.walk);
+      return forAi(l, v, store.get(dedupKey(l))?.walk, store.get(dedupKey(l))?.transit);
     });
     try {
       log(`[${channel}] valuto ${enriched.length} annunci con l'AI…`);
@@ -224,7 +234,7 @@ export async function ingest(
           ai: res?.ai ?? null,
           fields: res?.fields ?? null,
           visionSummary: visions.get(key) ?? null,
-          ...(res ? { scoredContact: knownContact(l), scoredWalkMin: null } : {}),
+          ...(res ? { scoredContact: knownContact(l), scoredWalkMin: null, scoredTransitMin: null } : {}),
           photos: photo ? [photo] : [],
           notified: false,
           ...(city ? { city } : {}),
@@ -234,11 +244,18 @@ export async function ingest(
         // `photos` solo se abbiamo appena messo in cache la foto (self-heal degli URL scaduti).
         store.upsert(l, now, {
           ...(local ? { photos: [local] } : {}),
-          ...(res ? { ai: res.ai, fields: res.fields, visionSummary: visions.get(key), scoredContact: knownContact(l), scoredWalkMin: store.get(key)?.walk?.min ?? null } : {}),
+          ...(res ? { ai: res.ai, fields: res.fields, visionSummary: visions.get(key), scoredContact: knownContact(l), scoredWalkMin: store.get(key)?.walk?.min ?? null, scoredTransitMin: store.get(key)?.transit?.min ?? null } : {}),
           ...(city ? { city } : {}),
           ...(geo ? { geo } : {}),
         });
     if (isFresh) newRecords.push(rec);
+    // Prima di regole, piedi e mezzi: un annuncio scelto da te non si nasconde e si misura sempre.
+    if (hints.manual) {
+      rec.addedByUser = true;
+      rec.manualAt = now;
+      if (rec.status === 'dismissed') rec.status = 'new';
+      delete rec.auto;
+    }
   }
 
   // Posizione e regole dopo il voto: servono l'indirizzo estratto e il conflitto inquilino.
@@ -248,8 +265,14 @@ export async function ingest(
   if (rules.dismissed || rules.restored || rules.ask) {
     log(`[${channel}] regole del profilo: ${rules.dismissed} scartati in automatico · ${rules.restored} rimessi fra i nuovi · ${rules.ask} da chiedere`);
   }
-  // Dopo le regole: il percorso a piedi serve solo a chi resta visibile.
-  await walkListings(store, profile, log, channel, opts.walk);
+  // Dopo le regole: il percorso a piedi serve solo a chi resta visibile (o è fuori solo per l'area).
+  const walked = await walkListings(store, profile, log, channel, opts.walk);
+  const rode = await transitListings(store, profile, log, channel, opts.transit);
+  // Minuti nuovi possono salvare chi è fuori dal disegno ma vicino davvero: le regole si rifanno.
+  if (profile.commute && (walked || rode)) {
+    const again = applyRules(store.all(), profile, now);
+    if (again.restored || again.dismissed) log(`[${channel}] dopo piedi e mezzi: ${again.restored} rimessi fra i nuovi · ${again.dismissed} scartati`);
+  }
 
   return { channel, collected: listings.length, unique: unique.length, fresh: freshKeys.size, newRecords, errors, outcome: errors.length ? 'partial' : 'succeeded' };
 }
@@ -311,7 +334,9 @@ export function mergeRepostedFb(listings: Listing[], store: ListingStore): { kep
 }
 
 /** Quanti indirizzi cercare al massimo in una scansione: il resto alla prossima (1 al secondo). */
-const GEOCODE_PER_RUN = 60;
+// 100 dalla 1.10.0: la lettura a fondo porta centinaia di annunci nuovi alla prima scansione, e
+// senza posizione restano visibili («posizione ignota = tenuto») finché non arriva il loro turno.
+const GEOCODE_PER_RUN = 100;
 
 /**
  * Trova la posizione degli annunci che ancora non ce l'hanno, a partire dall'indirizzo che l'AI
@@ -387,7 +412,7 @@ const defaultWalk = (from: GeoPoint, to: { lat: number; lng: number }) =>
   process.env.GEOCODE === 'off' ? Promise.resolve(null) : walkMeters(from, to);
 
 /** Quanti percorsi a piedi chiedere al massimo in una scansione: il resto alla prossima (1 al secondo). */
-const WALK_PER_RUN = 60;
+const WALK_PER_RUN = 100;
 
 /** Il punto di riferimento della città dell'annuncio (la sede di lavoro), come `distanceOf` della UI. */
 export function referenceOf(rec: StoredListing, profile: Profile): { lat: number; lng: number } | null {
@@ -409,7 +434,7 @@ export async function walkListings(
   if (walk === false) return 0;
   const todo: { rec: StoredListing; ref: { lat: number; lng: number }; pair: string }[] = [];
   for (const rec of store.all()) {
-    if (rec.status === 'dismissed') continue;
+    if (rec.status === 'dismissed' && rec.auto?.rule !== 'area') continue;
     const ref = referenceOf(rec, profile);
     if (!walkable(rec.geo) || !ref) {
       if (rec.walk) rec.walk = null; // posizione peggiorata o riferimento tolto: niente minuti vecchi
@@ -425,6 +450,73 @@ export async function walkListings(
     if (m != null) found++;
   }
   if (todo.length) log(`[${channel}] percorso a piedi: ${found}/${Math.min(todo.length, WALK_PER_RUN)} calcolati`);
+  return found;
+}
+
+/**
+ * Il tetto d'affitto da chiedere ai portali quando c'è un budget tutto compreso: il massimo che
+ * passa le regole (spese a zero). `null` = nessun budget, valgono i tetti delle ricerche.
+ */
+export function portalPriceCap(p: Profile): number | null {
+  return p.budget ? Math.floor(budgetLimits(p.budget).hard) : null;
+}
+
+// Stesso interruttore: anche Transitous è rete.
+const defaultTransit = (from: GeoPoint, to: { lat: number; lng: number }, c: Commute) =>
+  process.env.GEOCODE === 'off' ? Promise.resolve(null) : transitTrip(from, to, c);
+
+/** Quanti viaggi coi mezzi chiedere al massimo in una scansione: il resto alla prossima (1 al secondo). */
+const TRANSIT_PER_RUN = 60;
+
+/**
+ * Viaggio coi mezzi fino al riferimento, per chi ha via o civico ed è visibile o fuori solo per
+ * l'area (lì decide se resta). Prima chi è fuori area, poi i più lontani a piedi. Best-effort.
+ */
+export async function transitListings(
+  store: ListingStore,
+  profile: Profile,
+  log: LogFn,
+  channel: string,
+  transit: RunOptions['transit'] = defaultTransit,
+): Promise<number> {
+  const c = profile.commute;
+  if (transit === false || !c) return 0;
+  const todo: { rec: StoredListing; ref: { lat: number; lng: number }; pair: string }[] = [];
+  for (const rec of store.all()) {
+    const areaOnly = rec.status === 'dismissed' && rec.auto?.rule === 'area';
+    if (rec.status === 'dismissed' && !areaOnly) continue;
+    const ref = referenceOf(rec, profile);
+    if (!walkable(rec.geo) || !ref) {
+      if (rec.transit) rec.transit = null;
+      continue;
+    }
+    // Chi è a 5 minuti a piedi non ha bisogno dei mezzi.
+    if (!areaOnly && rec.walk && rec.walk.min <= Math.min(10, c.aPiediMax)) continue;
+    // Fuori area e più lontano di quanto i mezzi coprano nel tempo massimo (~18 km/h in linea d'aria): inutile chiedere.
+    if (areaOnly && haversineKm(rec.geo!, ref) > (c.mezziMax * 18) / 60) continue;
+    const pair = transitKey(rec.geo, ref, c);
+    if (rec.transit?.pair === pair || rec.transitNone === pair) continue;
+    todo.push({ rec, ref, pair });
+  }
+  // Prima i visibili oltre la soglia a piedi (il voto dipende dai mezzi: 06/12, Monfalcone 157 rivalutato
+  // a 33 min a piedi senza mezzi, 88 → 50), poi i fuori area (decide se tornano in lista), poi gli altri.
+  // Dentro ogni gruppo i più vicini a piedi.
+  const rank = (r: StoredListing): number =>
+    r.status !== 'dismissed' && (r.walk?.min ?? 999) > c.aPiediMax ? 0 : r.status === 'dismissed' ? 1 : 2;
+  todo.sort((a, b) => rank(a.rec) - rank(b.rec) || (a.rec.walk?.min ?? 999) - (b.rec.walk?.min ?? 999));
+  let found = 0;
+  for (const { rec, ref, pair } of todo.slice(0, TRANSIT_PER_RUN)) {
+    const t = await transit(rec.geo!, ref, c);
+    if (t === 'none') {
+      rec.transit = null;
+      rec.transitNone = pair;
+    } else {
+      rec.transit = t;
+      delete rec.transitNone;
+      if (t) found++;
+    }
+  }
+  if (todo.length) log(`[${channel}] mezzi pubblici: ${found}/${Math.min(todo.length, TRANSIT_PER_RUN)} calcolati${todo.length > TRANSIT_PER_RUN ? ` (altri ${todo.length - TRANSIT_PER_RUN} alla prossima)` : ''}`);
   return found;
 }
 
@@ -520,7 +612,15 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
     return wanted.map((c) => empty(c, ['scraper non registrato']));
   }
 
+  const { describePages, depthKey, pagingPlan, readToDepth, loadDepthMarks, saveDepthMarks } = await import('../sources/paging.js');
+  const depth = await loadDepthMarks();
+  let depthChanged = false;
   const searches = loadSearches();
+  // Tetto di prezzo sui portali: quello alto del budget, così entrano anche le case «di poco sopra».
+  const fullProfile = loadProfile();
+  const portalCap = portalPriceCap(fullProfile);
+  // Per decidere quali schede aprire: le stesse regole senza AI di `ingest` (prezzo, locali, area…).
+  const paidNames = paidServiceNames(opts.store.all().map((r) => r.listing));
   const collectedBy = new Map<ChannelId, Listing[]>();
   // La città della ricerca che ha trovato l'annuncio: è l'informazione più affidabile che c'è.
   const cityByKey = new Map<string, string>();
@@ -536,11 +636,35 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         for (const source of active) {
           const ch = source.name as ChannelId;
           try {
-            const listings = await source.fetch(profile, ctx);
+            const search = portalCap ? { ...profile, maxPrice: Math.max(profile.maxPrice, portalCap) } : profile;
+            // La prima volta a fondo, poi fino alle pagine già viste (vedi `pagingPlan`).
+            const key = depthKey(source.name, search);
+            const plan = pagingPlan(depth, key);
+            let pages = '';
+            const listings = await source.fetch(search, ctx, {
+              maxPages: plan.maxPages,
+              isKnown: (l) => !opts.store.isNew(l),
+              stopOnKnown: plan.stopOnKnown,
+              wantsDetail: (l) => opts.store.isNew(l) && matches(l, search)
+                && !checkRules(provisionalRecord(l, dedupKey(l), ch, undefined, profile.city), fullProfile, paidNames),
+              report: (r) => {
+                pages = describePages(r) + (plan.deep ? ', prima lettura a fondo' : '');
+                if (plan.deep && readToDepth(r)) {
+                  depth[key] = new Date().toISOString();
+                  depthChanged = true;
+                }
+                if (r.error) {
+                  const es = errorsBy.get(ch) ?? [];
+                  es.push(`${profile.id}: ${r.error} (le pagine prima sono state lette)`);
+                  errorsBy.set(ch, es);
+                }
+              },
+            });
+            log(`[${ch}] ${profile.id}: ${pages} · ${listings.length} raccolti`);
             succeededBy.set(ch, (succeededBy.get(ch) ?? 0) + 1);
             const bucket = collectedBy.get(ch)!;
             for (const l of listings) {
-              if (!matches(l, profile)) continue;
+              if (!matches(l, search)) continue;
               bucket.push(l);
               if (!cityByKey.has(dedupKey(l))) cityByKey.set(dedupKey(l), profile.city);
             }
@@ -551,6 +675,30 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
             es.push(msg);
             errorsBy.set(ch, es);
           }
+        }
+      }
+      if (depthChanged) await saveDepthMarks(depth);
+      // Annunci Immobiliare già in lista, letti prima che si aprisse la scheda: le spese per il conto
+      // mensile stanno solo lì. Una volta per annuncio, qualche decina per scansione.
+      if (active.some((s) => s.name === 'immobiliare')) {
+        const todo = opts.store.all()
+          .filter((r) => r.listing.source === 'immobiliare' && r.status !== 'dismissed' && !r.listing.desc?.includes('COSTI:'))
+          .slice(0, IMM_DETAIL_CAP);
+        if (todo.length) {
+          const page = await ctx.newPage();
+          let read = 0;
+          try {
+            for (const r of todo) {
+              const costi = await readImmobiliareCosts(page, r.listing.url).catch(() => null);
+              if (costi) {
+                r.listing.desc = [r.listing.desc, costi].filter(Boolean).join('\n');
+                read++;
+              }
+            }
+          } finally {
+            await page.close();
+          }
+          log(`[immobiliare] spese dalla scheda: ${read}/${todo.length} annunci in lista`);
         }
       }
       // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
@@ -589,8 +737,9 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
  * L'annuncio come lo legge l'AI: chi pubblica (se lo sa il codice), poi la descrizione delle foto,
  * poi il testo. Tutto in testa perché la descrizione si taglia a 1500 caratteri.
  */
-export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null): Listing {
-  const head = [publisherNote(l), walkNote(walk), vision ? `FOTO: ${vision}` : null].filter(Boolean);
+export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null): Listing {
+  const mezzi = transit ? `MEZZI: ${transitLabel(transit)} fino al riferimento (orari GTT, calcolato dall'app)` : null;
+  const head = [publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
   return head.length ? { ...l, desc: [...head, l.desc].filter(Boolean).join('\n') } : l;
 }
 
@@ -609,6 +758,12 @@ function walkChanged(r: StoredListing): boolean {
   return r.scoredWalkMin == null || Math.abs(r.scoredWalkMin - r.walk.min) >= WALK_RESCORE_MIN;
 }
 
+/** Come `walkChanged`, coi minuti coi mezzi: «a 40 min a piedi» con un bus da 14 è un'altra casa. */
+function transitChanged(r: StoredListing): boolean {
+  if (!r.transit) return false;
+  return r.scoredTransitMin == null || Math.abs(r.scoredTransitMin - r.transit.min) >= WALK_RESCORE_MIN;
+}
+
 /** Quanti voti rifare al massimo in una scansione. */
 const RESCORE_PER_RUN = 10;
 
@@ -624,7 +779,7 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
     if (r.status === 'dismissed' || !r.ai) continue;
     const now = knownContact(r.listing);
     const contactChanged = now != null && r.scoredContact !== now;
-    if (!contactChanged && !walkChanged(r)) continue;
+    if (!contactChanged && !walkChanged(r) && !transitChanged(r)) continue;
     out.push(r);
   }
   return out.sort((a, b) => (b.ai?.score ?? 0) - (a.ai?.score ?? 0)).slice(0, limit);
@@ -634,9 +789,9 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
 export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<number> {
   const targets = rescoreTargets(store.all());
   if (!targets.length || !aiConfigured()) return 0;
-  log(`[rivaluto] ${targets.length} annunci: chi pubblica o i minuti a piedi sono cambiati dopo il voto`);
+  log(`[rivaluto] ${targets.length} annunci: chi pubblica o i minuti a piedi o coi mezzi sono cambiati dopo il voto`);
   try {
-    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk)), log, { resetPenalties: false });
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit)), log, { resetPenalties: false });
     let done = 0;
     for (const r of targets) {
       const res = scores.get(r.key);
@@ -646,6 +801,7 @@ export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<n
       r.fields = res.fields;
       r.scoredContact = knownContact(r.listing);
       r.scoredWalkMin = r.walk?.min ?? null;
+      r.scoredTransitMin = r.transit?.min ?? null;
       done++;
       log(`[rivaluto] ${r.listing.title.slice(0, 50)}: ${before ?? '-'} → ${res.ai.score}`);
     }
@@ -772,6 +928,65 @@ export async function runFacebook(opts: RunOptions): Promise<RunResult> {
  * salva l'archivio DOPO OGNI canale (durabilità incrementale) e aggrega i `RunResult`.
  * Usato sia dal server sia dai wrapper CLI.
  */
+/**
+ * Aggiunge un annuncio dal link incollato dall'utente: lo apre col browser dell'app, poi passa da
+ * `ingest` come quelli delle scansioni (foto, voto AI, posizione, minuti, regole) e salva.
+ * Già in archivio: lo riporta fra i visibili, senza riaprire la pagina.
+ */
+export async function runAddListing(url: string, opts: RunOptions): Promise<RunSummary> {
+  const log = resolveLog(opts);
+  const startedAt = new Date().toISOString();
+  const runId = `add_${Date.now().toString(36)}`;
+  const { identifyListingUrl, fetchSingle } = await import('../sources/single.js');
+  const ref = identifyListingUrl(url);
+  const channel = ref.source as ChannelId;
+  const store = opts.store;
+  const checkpoint = store.checkpoint();
+  const existing = store.get(`${ref.source}:${ref.id}`);
+  let result: RunResult;
+  if (existing) {
+    log(`[aggiungi] già in archivio: «${existing.listing.title}». Lo rimetto fra i visibili.`);
+    existing.addedByUser = true;
+    existing.manualAt = new Date().toISOString();
+    if (existing.status === 'dismissed') existing.status = 'new';
+    delete existing.auto;
+    applyRules(store.all(), loadProfile(), existing.manualAt);
+    result = { channel, collected: 1, unique: 1, fresh: 0, newRecords: [], errors: [], outcome: 'succeeded' };
+  } else {
+    log(`[aggiungi] apro ${ref.url}`);
+    const { launchBrowser, newContext } = await import('./browser.js');
+    const browser = await launchBrowser();
+    let listing: Listing;
+    try {
+      const ctx = await newContext(browser);
+      try {
+        listing = await fetchSingle(ctx, ref);
+      } finally {
+        await ctx.close();
+      }
+    } finally {
+      await browser.close();
+    }
+    log(`[aggiungi] letto: «${listing.title}»${listing.price != null ? `, ${listing.price} €` : ''}`);
+    beginScoringTask();
+    try {
+      result = await ingest([listing], channel, opts, { manual: true });
+    } finally {
+      endScoringTask();
+    }
+  }
+  try {
+    await store.save();
+    result.persisted = true;
+  } catch (e) {
+    store.restoreCheckpoint(checkpoint);
+    result.persisted = false;
+    result.errors.push(`salvataggio fallito: ${(e as Error).message}`);
+  }
+  result.outcome = resultOutcome(result);
+  return { runId, channels: [channel], results: [result], startedAt, finishedAt: new Date().toISOString(), outcome: result.outcome };
+}
+
 export async function runPipeline(channels: ChannelId[], opts: RunOptions): Promise<RunSummary> {
   const { loadSearches } = await import('../config/searches.js');
   if (!loadSearches().length) {

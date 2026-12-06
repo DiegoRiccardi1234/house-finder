@@ -85,7 +85,8 @@ export async function scrapeMarketplace(
           id,
           url: `https://www.facebook.com/marketplace/item/${id}/`,
           title: smartTitle(c.text, { skipPrice: true }) || 'Annuncio Marketplace',
-          price: isShortTerm(c.text) ? null : parsePrice(c.text),
+          // 1 €, 35 €: segnaposto del Marketplace per «chiedi il prezzo», non l'affitto.
+          price: isShortTerm(c.text) ? null : ((p) => (p != null && p < 100 ? null : p))(parsePrice(c.text)),
           zone: null,
           desc: cleanText(c.text),
           thumb: c.img,

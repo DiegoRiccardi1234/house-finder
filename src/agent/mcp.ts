@@ -11,7 +11,7 @@ const descriptions: Record<AgentToolName, string> = {
   housefinder_get_profile: 'Leggi il profilo di ricerca locale, senza credenziali.',
   housefinder_get_run: 'Stato della scansione attuale o ultima scansione. Non avvia ricerche.',
   housefinder_set_status: 'Imposta uno stato reversibile (new/favorite/dismissed/contacted). requestId rende idempotente la stessa richiesta; nessun messaggio viene inviato.',
-  housefinder_propose_profile: 'PROPONE un profilo di ricerca completo. Solo l’utente nella UI può confermare; non dire che sia applicato finché state non è confirmed.',
+  housefinder_propose_profile: 'PROPONE un profilo di ricerca completo. Facoltativi: budget {totale, utenze, tolleranza %} tutto compreso, commute {aPiediMax, mezziMax, cambiMax, arrivo "HH:MM"}, ingresso "AAAA-MM-GG" (assenti = restano come sono, null = tolti). Solo l’utente nella UI può confermare; non dire che sia applicato finché state non è confirmed.',
   housefinder_propose_scan: 'PROPONE una raccolta dai canali scelti, senza AI né notifiche. Avvio SOLO dopo conferma umana nella UI; non affermare che la scansione sia già iniziata.',
   housefinder_get_operation: 'Leggi lo stato di una proposta o scrittura tramite operationId. Non ripetere una scrittura incerta con un nuovo requestId.',
 };

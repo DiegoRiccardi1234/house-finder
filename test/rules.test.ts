@@ -131,7 +131,7 @@ test('vendita o casa vacanza: non è un affitto', () => {
 });
 
 test('contratto breve o turistico: scartato anche se la tipologia è una casa (archivio di C, 04/12)', () => {
-  for (const c of ['breve periodo', 'breve periodo (13-30 dicembre)', 'affitto turistico', 'affitto breve', 'vendita', 'soggiorno breve, massimo 15 giorni', 'breve termine']) {
+  for (const c of ['breve periodo', 'breve periodo (13-30 dicembre)', 'affitto turistico', 'affitto breve', 'vendita', 'soggiorno breve, massimo 15 giorni', 'breve termine', 'soggiorni brevi', 'brevi soggiorni']) {
     const v = checkRules(rec({}, { tipologia: 'monolocale', locali: 1, tipo_contratto: c }), profile());
     assert.equal(v?.rule, 'tipo', c);
     assert.match(v!.reason, /non è un affitto per viverci/);
@@ -187,9 +187,16 @@ test('stessa casa su due portali: ne resta una, l\'altra è un doppione col link
   applyRules([a, b], profile(), NOW);
   assert.equal([a, b].filter((r) => r.status === 'new').length, 1);
 
-  // Via Caboto: m² 25 contro 20 → case diverse, restano entrambe. Idem senza m², o con civici diversi.
+  // Via Caboto (06/12, confermata da Diego): stessa via, m² 25 contro 20 → è lei.
+  const cab1 = on('subito', '13', { indirizzo: 'via Caboto', locali: 1, m2: 25, contatto: 'privato' });
+  const cab2 = on('immobiliare', '14', { indirizzo: 'via Caboto', locali: 1, m2: 20 });
+  applyRules([cab1, cab2], profile(), NOW);
+  assert.equal(cab1.status, 'new');
+  assert.equal(cab2.auto?.rule, 'doppione');
+
+  // Case diverse: m² troppo lontani anche nella stessa via, senza m², civici diversi, o solo vicine.
   for (const [fa, fb] of [
-    [{ indirizzo: 'via Caboto', locali: 1, m2: 25 }, { indirizzo: 'via Caboto', locali: 1, m2: 20 }],
+    [{ indirizzo: 'via Caboto', locali: 1, m2: 30 }, { indirizzo: 'via Caboto', locali: 1, m2: 20 }],
     [{ indirizzo: 'via Tunisi', m2: null }, { indirizzo: 'via Tunisi', m2: 55 }],
     [{ indirizzo: 'via Tunisi 131' }, { indirizzo: 'via Tunisi 7' }],
   ] as Partial<ListingFields>[][]) {
@@ -218,6 +225,31 @@ test('stessa casa su due portali: ne resta una, l\'altra è un doppione col link
   assert.equal(other.auto?.rule, 'doppione');
   assert.match(other.auto!.reason, /l'hai già scartata su Subito/);
   assert.equal(mine.alsoIn, undefined);
+
+  // La tenuta era scartata (voto basso) e torna visibile in questo giro: il motivo dice «in lista»
+  // e il link compare (06/12: «l'hai già scartata su Immobiliare» con la copia visibile).
+  const back = on('immobiliare', '15', { indirizzo: 'via Tunisi', contatto: 'privato' }, { status: 'dismissed', auto: { rule: 'voto', reason: 'x', at: NOW } }, 60);
+  const copy = on('idealista', '16', { indirizzo: 'via Tunisi' }, {}, 35);
+  applyRules([back, copy], profile(), NOW);
+  assert.equal(back.status, 'new');
+  assert.match(copy.auto!.reason, /è già in lista su Immobiliare/);
+  assert.deepEqual(back.alsoIn, ['https://www.idealista.it/16']);
+});
+
+test('Facebook senza prezzo: scartato (06/12); con prezzo, o con una cifra che l\'AI deve ancora leggere, resta', () => {
+  const fb = (price: number | null, f: Partial<ListingFields> | null, desc = 'ho un bilocale, scrivimi', source = 'fb-group') =>
+    rec({ listing: { source, id: '1', url: 'u', title: 'Bilocale', price, desc }, fields: f ? fields(f) : null });
+  assert.equal(checkRules(fb(null, { prezzo: null }), profile())?.rule, 'info');
+  assert.equal(checkRules(fb(null, { prezzo: 600 }), profile()), null);
+  assert.equal(checkRules(fb(600, { prezzo: null }), profile()), null);
+  // Marketplace a 1 €: è un segnaposto, non l'affitto.
+  assert.equal(checkRules(fb(1, { prezzo: null }, '', 'fb-marketplace'), profile())?.rule, 'info');
+  assert.equal(checkRules(fb(1, { prezzo: 1 }, '', 'fb-marketplace'), profile())?.rule, 'info');
+  // Prima dell'AI: senza cifre si scarta subito, con «650» si aspetta il voto. L'anno non conta.
+  assert.equal(checkRules(fb(null, null, 'libero da gennaio 2027, scrivimi'), profile())?.rule, 'info');
+  assert.equal(checkRules(fb(null, null, 'bilocale 650 tutto compreso'), profile()), null);
+  // I portali non c'entrano.
+  assert.equal(checkRules(fb(null, { prezzo: null }, '', 'subito'), profile()), null);
 });
 
 test('prezzo oltre il tetto: scartato; prezzo ignoto: tenuto', () => {
@@ -347,8 +379,8 @@ test('doppioni FB: stesso autore, stessa casa → resta il post col prezzo, gli 
 test('doppioni FB: prezzi diversi, autori diversi o zona ignota → annunci distinti', () => {
   const a = post('1', 'Percy Franco', 'Bilocale crocetta 650', { prezzo: 650 });
   const b = post('2', 'Percy Franco', 'Bilocale crocetta 480', { prezzo: 480 });
-  const c = post('3', 'Altra Persona', 'Bilocale crocetta', {});
-  const d = post('4', 'Percy Franco', 'Bilocale', { zona: null });
+  const c = post('3', 'Altra Persona', 'Bilocale crocetta', { prezzo: 650 });
+  const d = post('4', 'Percy Franco', 'Bilocale', { zona: null, prezzo: 650 });
   applyRules([a, b, c, d], profile(), NOW);
   for (const x of [a, b, c, d]) assert.equal(x.status, 'new', x.key);
 });
@@ -365,7 +397,7 @@ test('doppioni FB: mai sopra l\'utente, e il preferito resta il tenuto', () => {
 
 test('doppioni FB: se il tenuto viene scartato da un\'altra regola, il doppione torna fra i nuovi', () => {
   const a = post('1', 'Percy Franco', 'Bilocale crocetta 650', { prezzo: 650 });
-  const b = post('2', 'Percy Franco', 'Bilocale crocetta', {});
+  const b = post('2', 'Percy Franco', 'Bilocale crocetta', { prezzo: 650 });
   applyRules([a, b], profile(), NOW);
   assert.equal(b.auto?.rule, 'doppione');
   a.status = 'dismissed';

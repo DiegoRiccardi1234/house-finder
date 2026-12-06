@@ -3,6 +3,9 @@ import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
+import { speseFromDesc, budgetLimits, monthlyCost } from './budget.js';
+import { transitKey, withinCommute } from './transit.js';
+import { pairKey } from './walk.js';
 import { contactOf, isPaidService, paidServiceNames, sameHouseAs, samePortalHouse } from './contact.js';
 
 /**
@@ -36,7 +39,7 @@ const NOT_RENTAL = /\b(vendita|in vendita|casa vacanz|affitto breve|vacanza|b&b|
  * periodo (13-30 dicembre)» e «per brevi periodi» restavano visibili perché la tipologia diceva
  * solo «monolocale». Il transitorio (6-18 mesi) resta: è un affitto vero.
  */
-const SHORT_STAY = /affitt[oi]?\s*brev|brev[ei]\s*(?:period|termine)|soggiorno\s*brev|turistic|giornalier|a\s*notte|al\s*giorno|weekend/i;
+const SHORT_STAY = /affitt[oi]?\s*brev|brev[ei]\s*(?:period|termine|soggiorn)|soggiorn[oi]\s*brev|turistic|giornalier|a\s*notte|al\s*giorno|weekend/i;
 const SHARED = /posto letto|condivis|coinquilin/i;
 const ROOM_START = /^\s*(stanz[ae]|camer[ae])\b/i;
 const NOT_A_ROOM = /indipendent|monolocal|bilocal|loft|mini ?appartament/i;
@@ -163,6 +166,47 @@ export function otherCity(rec: StoredListing, searches: SearchRow[]): string | n
   return same ? null : said;
 }
 
+/** Sotto questa cifra un prezzo del Marketplace è un segnaposto (1 €, 35 €), non l'affitto. */
+export const FAKE_PRICE_BELOW = 100;
+
+/** Il prezzo del portale o del post, se è un affitto vero (il Marketplace mette 1 € per «chiedi»). */
+export function listedPrice(l: { source: string; price: number | null }): number | null {
+  if (l.price == null) return null;
+  return l.source === 'fb-marketplace' && l.price < FAKE_PRICE_BELOW ? null : l.price;
+}
+
+/**
+ * Post o commento Facebook senza un prezzo: il 06/12 Diego li ha scartati tutti a mano («ho un
+ * bilocale, scrivimi», Marketplace a 1-40 €). Prima che l'AI li legga vale solo se il testo non
+ * ha nessun numero di tre cifre (anni esclusi): un «650 tutto compreso» che `parsePrice` perde lo
+ * trova l'AI, e decide dopo col prezzo che ha letto.
+ */
+function missingFbPrice(rec: StoredListing): boolean {
+  const l = rec.listing;
+  if (l.source !== 'fb-group' && l.source !== 'fb-marketplace') return false;
+  if (listedPrice(l) != null) return false;
+  const ai = rec.fields?.prezzo;
+  if (ai != null && ai >= FAKE_PRICE_BELOW) return false;
+  if (rec.fields != null) return true;
+  const text = `${l.title} ${l.desc ?? ''}`.replace(/\b(?:19|20)\d\d\b/g, ' ');
+  return !/\d{3}/.test(text);
+}
+
+/** Minuti a piedi o coi mezzi entro le soglie, calcolati per la posizione e il riferimento di adesso. */
+export function reachable(rec: StoredListing, p: Profile, city: string | null): boolean {
+  const ref = zonesFor(city, p)?.riferimento;
+  if (!p.commute || !ref || !rec.geo || !preciseEnough(rec.geo)) return false;
+  const walk = rec.walk?.pair === pairKey(rec.geo, ref) ? rec.walk.min : null;
+  const transit = rec.transit?.pair === transitKey(rec.geo, ref, p.commute) ? rec.transit : null;
+  return withinCommute(p.commute, walk, transit);
+}
+
+/** L'affitto al mese: il prezzo del portale se è vero, altrimenti quello letto dall'AI. */
+export const rentOf = (rec: StoredListing): number | null => listedPrice(rec.listing) ?? rec.fields?.prezzo ?? null;
+
+/** Le spese per il conto mensile: quelle del portale (riga COSTI), se no quelle lette dall'AI. */
+export const speseOf = (rec: StoredListing): string | null | undefined => speseFromDesc(rec.listing.desc) ?? rec.fields?.spese;
+
 const tipoLabel = (n: number): string => (n === 1 ? 'monolocale' : n === 2 ? 'bilocale' : n === 3 ? 'trilocale' : `${n} locali`);
 
 /**
@@ -215,17 +259,28 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
     }
   }
 
-  const price = rec.listing.price ?? f?.prezzo ?? null;
-  const cap = Math.max(...searches.map((s) => s.maxPrice));
-  if (price != null && Number.isFinite(cap) && price > cap) {
-    return { rule: 'prezzo', reason: `${price} €: oltre il tetto di ${cap} €` };
+  const price = rentOf(rec);
+  if (p.budget) {
+    // Col budget tutto compreso decide lui, sulle spese vere quando l'annuncio le dice.
+    const limit = budgetLimits(p.budget).hard;
+    const c = price != null ? monthlyCost(price, speseOf(rec), p.budget) : null;
+    if (c && c.affitto + (c.spese ?? 0) > limit) {
+      const conto = c.spese != null ? `${c.affitto} € + ${c.spese} € di spese` : `${c.affitto} € di affitto`;
+      return { rule: 'prezzo', reason: `${conto}, ≈ ${c.totale} € al mese con le utenze: oltre il budget di ${p.budget.totale} € anche con la tolleranza` };
+    }
+  } else {
+    const cap = Math.max(...searches.map((s) => s.maxPrice));
+    if (price != null && Number.isFinite(cap) && price > cap) {
+      return { rule: 'prezzo', reason: `${price} €: oltre il tetto di ${cap} €` };
+    }
   }
 
   const area = zonesFor(city, p)?.area?.polygon;
   if (area && area.length >= 3 && rec.geo) {
     if (preciseEnough(rec.geo) && !insidePolygon(rec.geo, area)) {
       const km = kmOutsidePolygon(rec.geo, area);
-      if (km > STREET_MARGIN_KM) {
+      // Fuori dal disegno ma vicino davvero (a piedi o coi mezzi, 06/12): resta, con l'avviso sulla scheda.
+      if (km > STREET_MARGIN_KM && !reachable(rec, p, city)) {
         return { rule: 'area', reason: `fuori dall'area disegnata sulla mappa, a ${km.toFixed(1).replace('.', ',')} km dal bordo` };
       }
     }
@@ -243,6 +298,11 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
   if (score != null && score < LOW_SCORE) {
     const why = rec.ai?.verdict?.trim().replace(/[.\s]+$/, '') || "per l'AI non è una casa in affitto adatta";
     return { rule: 'voto', reason: `voto ${score}: ${why.charAt(0).toLowerCase()}${why.slice(1)}` };
+  }
+
+  // Dopo tutte: un trilocale o un trasloco senza prezzo si spiega meglio con la sua regola.
+  if (missingFbPrice(rec)) {
+    return { rule: 'info', reason: 'post Facebook senza prezzo: se ti interessa, chiedilo tu a chi ha scritto' };
   }
 
   return null;
@@ -309,6 +369,16 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   for (const rec of list) {
     if (rec.fields) rec.fields.contatto = contactOf(rec.listing, rec.fields.contatto, paid);
   }
+  // Il conto al mese col budget e la distanza dal disegno: informazioni per la scheda, rifatte a ogni giro.
+  for (const rec of list) {
+    const area = zonesFor(cityOf(rec, p), p)?.area?.polygon;
+    const km = area && area.length >= 3 && rec.geo && preciseEnough(rec.geo) && !insidePolygon(rec.geo, area) ? kmOutsidePolygon(rec.geo, area) : 0;
+    if (km > STREET_MARGIN_KM) rec.outsideKm = Math.round(km * 10) / 10;
+    else delete rec.outsideKm;
+    const rent = p.budget ? rentOf(rec) : null;
+    if (rent != null) rec.cost = monthlyCost(rent, speseOf(rec), p.budget!);
+    else delete rec.cost;
+  }
   // Per i servizi a pagamento: la stessa casa, se qualcun altro l'ha pubblicata ed è in archivio.
   for (const rec of list) {
     const same = rec.fields?.contatto === 'servizio' ? sameHouseAs(rec, list, paid) : [];
@@ -319,6 +389,12 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   // 1. Le regole del profilo, record per record.
   const decided = new Map<StoredListing, { v: Violation | null; ask: { reason: string } | null }>();
   for (const rec of list) {
+    // Aggiunto da te: mai nascosto, ma la regola che violerebbe resta scritta come avviso.
+    if (rec.addedByUser) {
+      const w = checkRules(rec, p, paid);
+      if (w && w.rule !== 'voto') rec.warning = w.reason;
+      else delete rec.warning;
+    }
     // Uno stato scelto a mano (anche «nuovo», cioè riattivato) non si tocca mai.
     const managed = !rec.manualAt && (rec.status === 'new' || (rec.status === 'dismissed' && rec.auto != null));
     if (!managed) continue;
@@ -339,7 +415,8 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   const groups = new Map<string, StoredListing[]>();
   for (const rec of list) {
     const d = decided.get(rec);
-    const visible = d ? !d.v : rec.status !== 'dismissed';
+    // Anche chi è senza prezzo: se è la ripubblicazione di un post visibile, «doppione» col link dice di più.
+    const visible = d ? !d.v || d.v.rule === 'info' : rec.status !== 'dismissed';
     const key = visible ? repostKey(rec) : null;
     if (key) groups.set(key, [...(groups.get(key) ?? []), rec]);
   }
@@ -353,6 +430,8 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       || a.firstSeen.localeCompare(b.firstSeen)
       || a.key.localeCompare(b.key));
     const [owner, ...rest] = group;
+    const od = decided.get(owner!);
+    if (od?.v) continue; // il tenuto stesso è nascosto (senza prezzo): ognuno resta col suo motivo
     for (const rec of rest) {
       const d = decided.get(rec);
       if (!d || !samePrice(priceOf(owner!), priceOf(rec))) continue;
@@ -390,10 +469,13 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       const d = decided.get(r);
       if (!d) continue; // scelto a mano: resta com'è
       const dove = sourceLabel(owner!.listing.source);
-      const gia = owner!.status === 'dismissed' ? `l'hai già scartata su ${dove}` : `è già in lista su ${dove}`;
+      // Lo stato che avrà a fine giro, non quello di prima: l'owner scartato da una regola può
+      // tornare visibile proprio ora (06/12: «l'hai già scartata su Immobiliare» con la copia in lista).
+      const ownerVisible = isVisible(owner!);
+      const gia = ownerVisible ? `è già in lista su ${dove}` : `l'hai già scartata su ${dove}`;
       d.v = { rule: 'doppione', reason: `doppione: la stessa casa ${gia} (stessi prezzo, locali e m², stesso indirizzo)` };
       d.ask = null;
-      if (owner!.status !== 'dismissed') owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), r.listing.url])).slice(0, 10);
+      if (ownerVisible) owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), r.listing.url])).slice(0, 10);
     }
   }
 

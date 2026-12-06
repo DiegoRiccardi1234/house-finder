@@ -3,6 +3,8 @@ import { dedupKey } from './state.js';
 import { writeJsonAtomic, readJsonResilient } from './atomic.js';
 import { acquireStoreLock } from './store-lock.js';
 import type { WalkInfo } from './walk.js';
+import type { MonthlyCost } from './budget.js';
+import type { TransitInfo } from './transit.js';
 
 export type ListingStatus = 'new' | 'favorite' | 'dismissed' | 'contacted';
 
@@ -50,22 +52,40 @@ export interface StoredListing {
    * percorso vero, il voto va rifatto: senza, l'AI stimava da sola («1,5-2 km, 20-25 min» per 14 min).
    */
   scoredWalkMin?: number | null;
+  /** Come `scoredWalkMin`, coi minuti coi mezzi (1.10.0): arrivati dopo il voto = voto da rifare. */
+  scoredTransitMin?: number | null;
   /**
    * Quando l'utente (UI o agente) ha scelto lo stato a mano. Da lì le regole non toccano più
    * l'annuncio, nemmeno se lo stato scelto è «nuovo»: rimetterlo fra i nuovi è una scelta.
    */
   manualAt?: string;
+  /** Il conto al mese col budget tutto compreso (`core/budget.ts`), rifatto dalle regole. */
+  cost?: MonthlyCost | null;
+  /** Coi mezzi fino al riferimento (`core/transit.ts`), solo con posizione precisa. */
+  transit?: TransitInfo | null;
+  /** La coppia (`transitKey`) per cui Transitous ha risposto «nessun percorso»: non si richiede. */
+  transitNone?: string;
+  /** Km fuori dall'area disegnata, quando resta visibile perché vicina a piedi o coi mezzi. */
+  outsideKm?: number;
+  /** Appunti dell'utente: mai letti dall'AI di voto, mai toccati da regole e scansioni. */
+  note?: { text: string; at: string } | null;
+  /** Aggiunto a mano incollando il link: le regole non lo nascondono mai. */
+  addedByUser?: boolean;
+  /** Solo per gli aggiunti a mano: la regola che lo scarterebbe, come avviso. */
+  warning?: string;
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso' | 'info';
   reason: string;
   at: string; // ISO
 }
 
-type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'photos' | 'notified' | 'channel' | 'city' | 'geo' | 'scoredContact' | 'scoredWalkMin'>>;
+type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'photos' | 'notified' | 'channel' | 'city' | 'geo' | 'scoredContact' | 'scoredWalkMin' | 'scoredTransitMin'>>;
 
 const DEFAULT_PATH = 'state/listings.json';
+/** Lunghezza massima degli appunti su un annuncio. */
+export const NOTE_MAX = 2000;
 
 /**
  * L'annuncio rivisto da un'altra fonte con la stessa chiave (es. un alert email di un annuncio
@@ -76,6 +96,10 @@ function mergeListing(prev: Listing | undefined, next: Listing): Listing {
   if (!prev) return next;
   const keep = <T>(n: T | null | undefined, p: T | null | undefined): T | null | undefined =>
     n == null || n === '' ? p : n;
+  // La riga «COSTI:» viene dalla scheda, che si apre una volta sola: l'elenco della scansione dopo
+  // non ce l'ha, e le spese del budget non devono sparire.
+  const costi = prev.desc?.split('\n').find((l) => l.startsWith('COSTI:'));
+  if (costi && next.desc != null && !next.desc.includes('COSTI:')) next = { ...next, desc: `${next.desc}\n${costi}` };
   return {
     ...prev,
     ...next,
@@ -87,6 +111,8 @@ function mergeListing(prev: Listing | undefined, next: Listing): Listing {
     thumb: keep(next.thumb, prev.thumb),
     desc: (next.desc?.length ?? 0) >= (prev.desc?.length ?? 0) ? next.desc : prev.desc,
     geo: keep(next.geo, prev.geo),
+    // La card di Idealista non dice chi pubblica se non c'è il logo: lo sa la pagina letta prima.
+    advertiser: keep(next.advertiser, prev.advertiser),
   };
 }
 
@@ -177,12 +203,21 @@ export class ListingStore {
     if (prev?.alsoIn?.length) rec.alsoIn = prev.alsoIn;
     if (prev?.sameHouse?.length) rec.sameHouse = prev.sameHouse;
     if (prev?.manualAt) rec.manualAt = prev.manualAt;
+    if (prev?.note) rec.note = prev.note;
+    if (prev?.addedByUser) rec.addedByUser = true;
+    if (prev?.warning) rec.warning = prev.warning;
+    if (prev?.outsideKm) rec.outsideKm = prev.outsideKm;
+    if (prev?.cost) rec.cost = prev.cost;
+    if (prev?.transit) rec.transit = prev.transit;
+    if (prev?.transitNone) rec.transitNone = prev.transitNone;
     if (patch.scoredContact !== undefined) rec.scoredContact = patch.scoredContact;
     else if (prev && 'scoredContact' in prev) rec.scoredContact = prev.scoredContact;
     // I minuti a piedi restano: senza, ogni scansione li ricalcolava (dalla cache, ma per niente).
     if (prev?.walk) rec.walk = prev.walk;
     if (patch.scoredWalkMin !== undefined) rec.scoredWalkMin = patch.scoredWalkMin;
     else if (prev && 'scoredWalkMin' in prev) rec.scoredWalkMin = prev.scoredWalkMin;
+    if (patch.scoredTransitMin !== undefined) rec.scoredTransitMin = patch.scoredTransitMin;
+    else if (prev && 'scoredTransitMin' in prev) rec.scoredTransitMin = prev.scoredTransitMin;
     this.items[key] = rec;
     return rec;
   }
@@ -199,6 +234,17 @@ export class ListingStore {
     rec.status = status;
     rec.manualAt = nowIso;
     delete rec.auto;
+    return true;
+  }
+
+  /** Appunti dell'utente (vuoto = tolti). Ritorna false se la key non esiste. Non tocca lo stato. */
+  setNote(key: string, text: string, nowIso: string = new Date().toISOString()): boolean {
+    if (unsafeKey(key)) return false;
+    const rec = this.items[key];
+    if (!rec) return false;
+    const t = text.trim().slice(0, NOTE_MAX);
+    if (t) rec.note = { text: t, at: nowIso };
+    else delete rec.note;
     return true;
   }
 

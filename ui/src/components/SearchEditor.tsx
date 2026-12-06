@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import type { CityZones, Landmark, LatLng, Profile, SearchKind, SearchRow, Tenant } from '../types';
+import type { Budget, CityZones, Commute, Landmark, LatLng, Profile, SearchKind, SearchRow, Tenant } from '../types';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card, CardHeader } from '../ui/Card';
@@ -72,6 +72,100 @@ function TriState({ label, value, onChange, yes, no, disabled }: { label: string
         </Select>
       )}
     </Field>
+  );
+}
+
+const DEFAULT_BUDGET: Budget = { totale: 750, utenze: 70, tolleranza: 10 };
+const DEFAULT_COMMUTE: Commute = { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' };
+
+function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <label className="flex items-center gap-2 text-sm font-medium text-ink">
+      <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked)} className="accent-[var(--accent)]" />
+      {label}
+    </label>
+  );
+}
+
+const intero = (v: string, fallback: number): number => (Number.isFinite(Number(v)) && v.trim() !== '' ? Math.round(Number(v)) : fallback);
+
+function BudgetFields({ value, onChange }: { value: Budget | null; onChange: (b: Budget | null) => void }) {
+  const b = value;
+  const soft = b ? b.totale - b.utenze : 0;
+  const hard = b ? Math.round(soft * (1 + b.tolleranza / 100)) : 0;
+  return (
+    <div className="flex flex-col gap-3 border-b border-hair pb-3">
+      <Toggle on={!!b} onChange={(on) => onChange(on ? DEFAULT_BUDGET : null)} label="Budget al mese tutto compreso" />
+      {b && (
+        <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Field label="Totale al mese (€)">
+              {(a) => <Input {...a} type="number" min={50} step={10} value={b.totale} onChange={(e) => onChange({ ...b, totale: intero(e.target.value, b.totale) })} />}
+            </Field>
+            <Field label="Utenze stimate (€)" hint="Luce, gas, internet, rifiuti: l'annuncio non le dice.">
+              {(a) => <Input {...a} type="number" min={0} step={5} value={b.utenze} onChange={(e) => onChange({ ...b, utenze: intero(e.target.value, b.utenze) })} />}
+            </Field>
+            <Field label="Si può sforare di (%)" hint="Entro questa soglia la casa resta, con l'avviso «sopra budget».">
+              {(a) => <Input {...a} type="number" min={0} max={50} step={1} value={b.tolleranza} onChange={(e) => onChange({ ...b, tolleranza: intero(e.target.value, b.tolleranza) })} />}
+            </Field>
+          </div>
+          <p className="text-xs text-muted">
+            Affitto + spese fino a {soft} €: nel budget. Fino a {hard} €: visibile con l'avviso. Oltre: scartata.
+            Col budget acceso i tetti delle ricerche qui sopra non contano più, e i portali si leggono fino a {hard} €.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CommuteFields({ value, onChange, hasReference }: { value: Commute | null; onChange: (c: Commute | null) => void; hasReference: boolean }) {
+  const c = value;
+  return (
+    <div className="flex flex-col gap-3 border-b border-hair pb-3">
+      <Toggle on={!!c} onChange={(on) => onChange(on ? DEFAULT_COMMUTE : null)} label="Fin dove ti sposti per arrivare al riferimento" />
+      {c && (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Field label="A piedi, al massimo (min)">
+              {(a) => <Input {...a} type="number" min={0} max={120} value={c.aPiediMax} onChange={(e) => onChange({ ...c, aPiediMax: intero(e.target.value, c.aPiediMax) })} />}
+            </Field>
+            <Field label="Coi mezzi, al massimo (min)">
+              {(a) => <Input {...a} type="number" min={0} max={120} value={c.mezziMax} onChange={(e) => onChange({ ...c, mezziMax: intero(e.target.value, c.mezziMax) })} />}
+            </Field>
+            <Field label="Cambi, al massimo">
+              {(a) => (
+                <Select {...a} value={c.cambiMax} onChange={(e) => onChange({ ...c, cambiMax: Number(e.target.value) })}>
+                  <option value={0}>Nessuno</option>
+                  <option value={1}>1</option>
+                  <option value={2}>2</option>
+                </Select>
+              )}
+            </Field>
+            <Field label="Arrivo alle">
+              {(a) => <Input {...a} type="time" value={c.arrivo} onChange={(e) => onChange({ ...c, arrivo: e.target.value || c.arrivo })} />}
+            </Field>
+          </div>
+          <p className="text-xs text-muted">
+            I mezzi li calcola Transitous con gli orari GTT di un mercoledì qualunque. Si mandano solo le due posizioni.
+            {!hasReference && ' Serve un punto di riferimento nella sezione «Dove».'}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function IngressoField({ value, onChange }: { value: string | null; onChange: (d: string | null) => void }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <Toggle on={!!value} onChange={(on) => onChange(on ? `${new Date().getFullYear() + 1}-01-01` : null)} label="Da quando ti serve la casa" />
+      {value && (
+        <Field label="Data d'ingresso" hint="L'AI premia chi si libera da un mese prima a un mese dopo; «libero subito» diventa un contro. Non scarta niente.">
+          {(a) => <Input {...a} type="date" value={value} onChange={(e) => onChange(e.target.value || value)} className="w-48" />}
+        </Field>
+      )}
+    </div>
   );
 }
 
@@ -420,6 +514,15 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
           <WhereCity zona={zonaDi(c)} cityLabel={etichettaCitta(c)} onZona={(patch) => setZona(c, patch)} />
         </Section>
       ))}
+
+      <Section
+        title="Budget, spostamenti e ingresso"
+        intro="Tutto facoltativo. Il budget conta affitto, spese condominiali e utenze; gli spostamenti tengono anche le case fuori dall'area disegnata se ci arrivi presto a piedi o coi mezzi; la data d'ingresso la usa l'AI per premiare chi si libera al momento giusto (non scarta niente)."
+      >
+        <BudgetFields value={p.budget ?? null} onChange={(budget) => set({ budget })} />
+        <CommuteFields value={p.commute ?? null} onChange={(commute) => set({ commute })} hasReference={p.zones.some((z) => z.riferimento)} />
+        <IngressoField value={p.ingresso ?? null} onChange={(ingresso) => set({ ingresso })} />
+      </Section>
 
       <Section title="Irrinunciabili" intro="Quello su cui non transigi: l'AI penalizza forte chi non li rispetta.">
         <ul className="flex flex-col gap-2">

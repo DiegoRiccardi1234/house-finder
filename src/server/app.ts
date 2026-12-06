@@ -4,7 +4,8 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ListingStore } from '../core/store.js';
 import { writeFileAtomic } from '../core/atomic.js';
-import { runPipeline as realRunPipeline, type ChannelId, type LogFn, type RunSummary } from '../core/pipeline.js';
+import { runAddListing, runPipeline as realRunPipeline, type ChannelId, type LogFn, type RunSummary } from '../core/pipeline.js';
+import { identifyListingUrl } from '../sources/single.js';
 import { configured as aiConfigured } from '../ai/score.js';
 import { isResidential } from '../core/match.js';
 import { looksLikeListing, isShortTerm } from '../sources/fb-parse.js';
@@ -16,7 +17,7 @@ import { createAiRouter } from './aiRoutes.js';
 import { primaryProvider } from '../ai/credentials.js';
 import { buildStats } from './stats.js';
 import { RunManager, RunBusyError } from './runManager.js';
-import { SearchesSchema, FbConfigSchema, StatusSchema, RunBodySchema } from './schemas.js';
+import { SearchesSchema, FbConfigSchema, StatusSchema, RunBodySchema, NoteBodySchema, AddListingSchema } from './schemas.js';
 import { createUpdateRouter, type UpdateDeps } from './updateRoutes.js';
 import { createSetupRouter } from './setupRoutes.js';
 import { createAssistRouter } from './assistRoutes.js';
@@ -50,6 +51,8 @@ export interface AppDeps {
   profileConfigured?: () => boolean;
   /** Override per i test (default: la pipeline reale). */
   runPipeline?: RunPipelineFn;
+  /** Override per i test: aggiunta di un annuncio dal link senza browser. */
+  addListing?: (url: string, log: LogFn) => Promise<RunSummary>;
   /** Override per i test (default: i file reali sotto `data/`). */
   configPaths?: { criteria: string; searches: string; facebook: string };
   /** Dove vivono lucchetto, diario e download dell'aggiornamento (default: `state/`). */
@@ -418,6 +421,57 @@ export function createApp(deps: AppDeps): Express {
       throw e;
     }
   }));
+
+  // Appunti tuoi sulla scheda: solo per te, l'AI di voto non li legge. Bloccati durante la scansione
+  // come gli stati (vincolo del 22/10: lo store lo sta scrivendo la run).
+  app.patch('/api/listings/:key/note', wrap(async (req, res) => {
+    if (requireJson(req, res)) return;
+    if (rejectIfRunning(res)) return;
+    const parsed = NoteBodySchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'appunti non validi (testo, al massimo 2000 caratteri)' });
+    const notFound = new Error('non trovato');
+    try {
+      const record = await store.mutateAndSave(() => {
+        if (!store.setNote(req.params.key, parsed.data.text)) throw notFound;
+        return structuredClone(store.get(req.params.key));
+      });
+      res.json(record);
+    } catch (e) {
+      if (e === notFound) return res.status(404).json({ error: 'non trovato' });
+      throw e;
+    }
+  }));
+
+  // Un annuncio trovato da te: parte come una scansione (log in diretta, una alla volta).
+  app.post('/api/listings/add', (req, res) => {
+    if (requireJson(req, res)) return;
+    const parsed = AddListingSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'manca il link dell\'annuncio' });
+    let ref: ReturnType<typeof identifyListingUrl>;
+    try {
+      ref = identifyListingUrl(parsed.data.url);
+    } catch (e) {
+      return res.status(400).json({ error: (e as Error).message, code: 'UNSUPPORTED_LINK' });
+    }
+    if (store.isMutating || agent.service.isApplying) {
+      return res.status(409).json({ error: 'Salvataggio archivio in corso: riprova al termine.', code: 'ARCHIVE_BUSY' });
+    }
+    const updateLock = readUpdateLock(deps.stateDir ?? 'state');
+    if (updateLock && !updateLock.stale) {
+      return res.status(409).json({ error: 'Attendi la fine dell’aggiornamento.', code: 'UPDATE_IN_PROGRESS' });
+    }
+    if (!hasProfile()) {
+      return res.status(400).json({ code: 'PROFILE_NOT_CONFIGURED', error: 'Configura la ricerca prima di aggiungere annunci.' });
+    }
+    try {
+      const add = deps.addListing ?? ((url: string, log: LogFn) => runAddListing(url, { store, log }));
+      const runId = runManager.start([ref.source as ChannelId], (log) => thenPendingRules(add(ref.url, log)));
+      res.status(202).json({ runId, source: ref.source, id: ref.id });
+    } catch (e) {
+      if (e instanceof RunBusyError) return res.status(409).json({ error: 'scansione in corso: aggiungi l\'annuncio quando finisce', runId: e.runId });
+      throw e;
+    }
+  });
 
   // --- Config (letta fresca dalla pipeline a ogni run: le modifiche valgono dal run successivo) ---
   app.get('/api/config/criteria', async (_req, res) => {

@@ -13,7 +13,9 @@ import { Card, CardHeader } from '../ui/Card';
 
 function ProposalSummary({ proposal }: { proposal: Proposal }) {
   const p = proposal.payload as { channels?: string[]; searches?: { label: string; city: string; maxPrice: number; minRooms?: number; maxRooms?: number }[];
-    zones?: { city: string; keep: string[]; avoid: string[] }[]; musts?: string[]; notes?: string };
+    zones?: { city: string; keep: string[]; avoid: string[] }[]; musts?: string[]; notes?: string;
+    budget?: { totale: number; utenze: number; tolleranza: number } | null;
+    commute?: { aPiediMax: number; mezziMax: number; cambiMax: number; arrivo: string } | null; ingresso?: string | null };
   if (proposal.kind === 'scan') return <p className="my-3 text-sm">Raccogliere annunci dalle fonti: {p.channels?.join(', ')}. La proposta non esegue valutazioni AI.</p>;
   return (
     <div className="my-3 space-y-2 text-sm">
@@ -21,6 +23,10 @@ function ProposalSummary({ proposal }: { proposal: Proposal }) {
       {p.zones?.map((zone, i) => <p key={i}>{zone.city}: preferiti {zone.keep.join(', ') || 'nessuna preferenza'}; da evitare {zone.avoid.join(', ') || 'nessuna esclusione'}.</p>)}
       <p>Requisiti: {p.musts?.join('; ') || 'nessuno'}</p>
       <p className="whitespace-pre-wrap break-words">Note: {p.notes || 'nessuna'}</p>
+      {/* Assente = resta com'è; null = da togliere. Va detto, perché si conferma alla cieca altrimenti. */}
+      {p.budget !== undefined && <p>Budget: {p.budget ? `${p.budget.totale} € al mese tutto compreso (utenze ~${p.budget.utenze} €, si sfora fino al ${p.budget.tolleranza}%)` : 'da togliere'}</p>}
+      {p.commute !== undefined && <p>Spostamenti: {p.commute ? `a piedi fino a ${p.commute.aPiediMax} min o coi mezzi fino a ${p.commute.mezziMax} min con al massimo ${p.commute.cambiMax} cambi, arrivo alle ${p.commute.arrivo}` : 'da togliere'}</p>}
+      {p.ingresso !== undefined && <p>Ingresso: {p.ingresso ? p.ingresso.split('-').reverse().join('/') : 'da togliere'}</p>}
     </div>
   );
 }

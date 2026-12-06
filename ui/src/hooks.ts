@@ -302,7 +302,18 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     }
   }, [onChanged]);
 
-  return { items, autoDismissed, total, loading, error, actionError, refresh, setStatus };
+  /** Salva gli appunti. Ritorna il messaggio d'errore, o `null` se salvati. */
+  const setNote = useCallback(async (key: string, text: string): Promise<string | null> => {
+    try {
+      const updated = await api.setNote(key, text);
+      setItems((prev) => prev.map((r) => (r.key === key ? { ...r, note: updated.note ?? null } : r)));
+      return null;
+    } catch (e) {
+      return (e as Error).message;
+    }
+  }, []);
+
+  return { items, autoDismissed, total, loading, error, actionError, refresh, setStatus, setNote };
 }
 
 /**
@@ -394,5 +405,24 @@ export function useRunStream(onDone: () => void) {
     }
   }, []);
 
-  return { lines, running: running || starting, summary, start, synchronized };
+  /** Aggiunge un annuncio dal link. Ritorna `null` se è partito, altrimenti il motivo da mostrare. */
+  const add = useCallback(async (url: string): Promise<string | null> => {
+    setStarting(true);
+    try {
+      const r = await api.addListing(url);
+      if (r.status === 202) {
+        setLines([]);
+        setSummary(null);
+        return null;
+      }
+      const body = await r.json().catch(() => ({})) as { error?: string };
+      return body.error ?? 'Non riesco ad aggiungerlo. Riprova; se insiste, riavvia l’app.';
+    } catch (e) {
+      return `Il server non risponde: ${(e as Error).message}`;
+    } finally {
+      setStarting(false);
+    }
+  }, []);
+
+  return { lines, running: running || starting, summary, start, add, synchronized };
 }

@@ -168,6 +168,7 @@ export default function App() {
             runRunning={run.running}
             runSynchronized={run.synchronized}
             onArchiveChanged={onRunDone}
+            onAddListing={run.add}
           />
         </div>
 

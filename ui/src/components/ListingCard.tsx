@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { StoredListing, ListingStatus, ListingFields, Tenant } from '../types';
+import type { StoredListing, ListingStatus, ListingFields, MonthlyCost, Tenant } from '../types';
 import { ScoreBadge } from './ScoreBadge';
 import { Badge } from '../ui/Badge';
 import { Card } from '../ui/Card';
@@ -24,6 +24,7 @@ function FieldChips({ f, by, confirmed }: { f: ListingFields; by?: string | null
       {f.piano && <Badge>Piano {f.piano}</Badge>}
       {f.ascensore != null && <Badge>{f.ascensore ? 'Ascensore' : 'No ascensore'}</Badge>}
       {f.tipo_contratto && <Badge>{f.tipo_contratto}</Badge>}
+      {f.disponibile_da && <Badge>Libero: {f.disponibile_da}</Badge>}
       {f.contatto && (
         <span title={f.contatto === 'privato' && !confirmed ? "Lo dice l'AI dal testo, il portale non lo conferma: chiedi se ci sono costi d'agenzia" : undefined}>
           <Badge tone={f.contatto === 'privato' ? (confirmed ? 'ok' : 'neutral') : f.contatto === 'servizio' ? 'danger' : 'neutral'}>
@@ -99,10 +100,17 @@ const CHANNEL_LABEL: Record<string, string> = {
 };
 
 /** Un doppione su un portale si chiama col portale («Idealista»); un ripost FB resta «post 2, 3…». */
-function alsoInLabel(url: string, i: number): string {
+function portalOf(url: string): string | undefined {
   const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
-  const portal = ['immobiliare', 'subito', 'idealista'].find((p) => host.includes(`${p}.it`));
-  return portal ? CHANNEL_LABEL[portal]! : `post ${i + 2}`;
+  return ['immobiliare', 'subito', 'idealista'].find((p) => host.includes(`${p}.it`));
+}
+
+/** «Immobiliare», o «Immobiliare 2» se lo stesso portale ha più copie (prima: «Immobiliare, Immobiliare»). */
+function alsoInLabel(url: string, i: number, all: string[]): string {
+  const portal = portalOf(url);
+  if (!portal) return `post ${i + 2}`;
+  const same = all.filter((u) => portalOf(u) === portal);
+  return same.length > 1 ? `${CHANNEL_LABEL[portal]!} ${same.indexOf(url) + 1}` : CHANNEL_LABEL[portal]!;
 }
 
 const STATUS_ACTIONS:{ status: ListingStatus; label: string; on: string }[] = [
@@ -212,15 +220,88 @@ function PaidService({ rec }: { rec: StoredListing }) {
   );
 }
 
+/** «≈ 670 € al mese tutto compreso (530 + 70 spese + ~70 utenze)». */
+export function costLine(c: MonthlyCost): string {
+  const spese = c.spese == null ? 'spese da chiedere' : c.spese === 0 ? 'spese incluse' : `${c.spese} spese`;
+  const utenze = c.utenze === 0 ? 'utenze comprese' : `~${c.utenze} utenze`;
+  return `≈ ${c.totale} € al mese tutto compreso (${c.affitto} + ${spese} + ${utenze})`;
+}
+
+/**
+ * Il tragitto coi mezzi su Google Maps, dalla casa al riferimento: un link che apri tu, gratis e
+ * senza chiave (chiesto da Diego il 06/12 per controllare i minuti di Transitous). Solo con
+ * posizione precisa: da una posizione di zona il tragitto sarebbe inventato.
+ */
+export function mapsTransitUrl(from: { lat: number; lng: number }, to: { lat: number; lng: number }): string {
+  return `https://www.google.com/maps/dir/?api=1&origin=${from.lat},${from.lng}&destination=${to.lat},${to.lng}&travelmode=transit`;
+}
+
+/** I tuoi appunti: solo per te, l'AI non li legge. Si salvano col pulsante, non a ogni lettera. */
+function NoteBox({ rec, onNote, disabled }: { rec: StoredListing; onNote: (key: string, text: string) => Promise<string | null>; disabled: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(rec.note?.text ?? '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    const why = await onNote(rec.key, text);
+    setSaving(false);
+    if (why) setError(why);
+    else setEditing(false);
+  };
+  if (!editing) {
+    return rec.note ? (
+      <div className="rounded-[var(--radius-btn)] border border-accent/30 bg-accent/5 px-3 py-2 text-sm">
+        <div className="flex items-baseline justify-between gap-2">
+          <Kicker tone="accent">i tuoi appunti</Kicker>
+          <button type="button" disabled={disabled} title={disabled ? 'Attendi la fine della scansione.' : undefined}
+            onClick={() => { setText(rec.note?.text ?? ''); setEditing(true); }}
+            className="text-xs text-accent underline-offset-2 hover:underline disabled:opacity-50">Modifica</button>
+        </div>
+        <p className="mt-1 whitespace-pre-wrap text-ink">{rec.note.text}</p>
+      </div>
+    ) : (
+      <button type="button" disabled={disabled} title={disabled ? 'Attendi la fine della scansione.' : undefined}
+        onClick={() => { setText(''); setEditing(true); }}
+        className="self-start text-xs text-muted underline-offset-2 hover:text-accent hover:underline disabled:opacity-50">
+        + Aggiungi appunti
+      </button>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-medium text-ink-soft" htmlFor={`note-${rec.key}`}>I tuoi appunti (solo per te)</label>
+      <textarea id={`note-${rec.key}`} value={text} maxLength={2000} rows={4} autoFocus
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Com'è la casa, cosa ti ha detto il proprietario, quando la vedi…"
+        className="w-full rounded-[var(--radius-btn)] border border-line bg-surface-hi px-2.5 py-1.5 text-sm text-ink placeholder:text-faint" />
+      {error && <p className="text-xs text-danger">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={save} disabled={saving || disabled}
+          className="rounded-[var(--radius-btn)] bg-accent px-2.5 py-1 text-xs text-on-accent disabled:opacity-50">{saving ? 'Salvo…' : 'Salva'}</button>
+        <button type="button" onClick={() => { setEditing(false); setError(null); }}
+          className="rounded-[var(--radius-btn)] px-2.5 py-1 text-xs text-muted hover:text-ink">Annulla</button>
+      </div>
+    </div>
+  );
+}
+
 export function ListingCard({
   rec,
   onStatus,
+  onNote,
   statusDisabled = false,
   refLabel,
+  refPoint,
   tenant,
 }: {
   rec: StoredListing;
   onStatus: (key: string, status: ListingStatus) => void;
+  /** Il riferimento della città, per aprire il tragitto coi mezzi su Google Maps. */
+  refPoint?: { lat: number; lng: number };
+  /** Senza: niente appunti (schede in sola lettura). */
+  onNote?: (key: string, text: string) => Promise<string | null>;
   statusDisabled?: boolean;
   /** Nome del punto di riferimento della città ("lavoro"), per dire da dove si misura. */
   refLabel?: string;
@@ -241,6 +322,11 @@ export function ListingCard({
             {CHANNEL_LABEL[rec.channel] ?? rec.channel}
           </Badge>
         </span>
+        {rec.addedByUser && (
+          <span className="absolute bottom-2 left-2">
+            <Badge mono tone="accent" className="bg-surface-hi/90 backdrop-blur">aggiunto da te</Badge>
+          </span>
+        )}
         {rec.status !== 'new' && rec.status !== 'dismissed' && (
           <span className="absolute right-2 top-2">
             <Badge mono tone={rec.status === 'favorite' ? 'warn' : 'accent'} className="bg-surface-hi/90 backdrop-blur">
@@ -265,6 +351,14 @@ export function ListingCard({
         </div>
 
         <p className="text-sm tabular-nums text-muted">{meta(rec)}</p>
+        {rec.cost && (
+          <p className="text-sm tabular-nums text-ink-soft">
+            {costLine(rec.cost)}
+            {rec.cost.sopra > 0 && (
+              <Badge tone="warn" className="ml-1.5">+{rec.cost.sopra} € sopra budget</Badge>
+            )}
+          </p>
+        )}
         {rec.walkMin != null && !rec.walkEstimated ? (
           <p className="text-sm text-ink-soft">
             {rec.walkMin} min a piedi {refLabel ? `da ${refLabel.toLowerCase()}` : 'dal riferimento'}
@@ -285,6 +379,34 @@ export function ListingCard({
           </p>
         ) : null}
 
+        {rec.transit && (
+          <p className="text-sm text-ink-soft">
+            {rec.transit.min} min coi mezzi: {rec.transit.lines.join(' + ')}
+            <span className="text-faint">
+              {' '}· {rec.transit.transfers === 0 ? 'nessun cambio' : rec.transit.transfers === 1 ? '1 cambio' : `${rec.transit.transfers} cambi`}
+            </span>
+          </p>
+        )}
+        {refPoint && rec.geo && rec.geo.precision !== 'zone' && (
+          <a
+            href={mapsTransitUrl(rec.geo, refPoint)}
+            target="_blank"
+            rel="noreferrer"
+            className="self-start text-xs text-accent underline-offset-2 hover:underline"
+          >
+            Apri il tragitto in Google Maps
+          </a>
+        )}
+        {rec.outsideKm != null && rec.status !== 'dismissed' && (
+          <p className="text-xs text-ink-soft">
+            <Badge tone="warn">fuori area</Badge> a {km(rec.outsideKm)} dal disegno, ma vicina a piedi o coi mezzi.
+          </p>
+        )}
+        {rec.warning && (
+          <p className="text-sm text-muted">
+            <b className="font-medium text-ink-soft">Attenzione:</b> {rec.warning}.
+          </p>
+        )}
         {rec.auto && (
           <p className="text-sm text-muted">
             <b className="font-medium text-ink-soft">Scartato in automatico:</b> {rec.auto.reason}.
@@ -325,7 +447,7 @@ export function ListingCard({
             Pubblicato anche:{' '}
             {rec.alsoIn.map((u, i) => (
               <a key={u} href={safeHref(u)} target="_blank" rel="noreferrer" className="underline hover:text-accent">
-                {i === 0 ? '' : ', '}{alsoInLabel(u, i)}
+                {i === 0 ? '' : ', '}{alsoInLabel(u, i, rec.alsoIn!)}
               </a>
             ))}
           </p>
@@ -336,6 +458,8 @@ export function ListingCard({
             <Kicker>foto</Kicker> {rec.visionSummary}
           </p>
         )}
+
+        {onNote && <NoteBox rec={rec} onNote={onNote} disabled={statusDisabled} />}
 
         <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
           {STATUS_ACTIONS.map((a) => {

@@ -127,7 +127,9 @@ const SAME_BUILDING_KM = 0.08;
  * locali e m² uguali e stessa via o stessa posizione. Volutamente stretta, perché l'errore costa
  * una casa nascosta: servono **tutti** prezzo (±5%), locali (uguali) e m² (±10%), più la stessa via
  * (civici non in contrasto) o due posizioni precise a meno di 80 m. Un dato mancante = non è lei.
- * Il caso dubbio del 04/12 (via Caboto: 25 m² contro 20, a 156 m) resta separato.
+ * Con la stessa via scritta i m² possono differire fino al 30%: i portali li misurano in modo
+ * diverso (commerciali o calpestabili). Il 06/12 Diego ha confermato via Caboto (25 m² contro 20,
+ * stessa foto) e via Giotto era lo stesso caso; con la sola distanza resta il ±10%.
  */
 export function samePortalHouse(a: StoredListing, b: StoredListing): boolean {
   if (a.listing.source === b.listing.source) return false;
@@ -135,11 +137,12 @@ export function samePortalHouse(a: StoredListing, b: StoredListing): boolean {
   const roomsB = b.fields?.locali ?? b.listing.rooms ?? null;
   if (roomsA == null || roomsB == null || roomsA !== roomsB) return false;
   if (near(a.fields?.prezzo ?? a.listing.price, b.fields?.prezzo ?? b.listing.price, 0.05) !== true) return false;
-  if (near(a.fields?.m2 ?? a.listing.sizeSqm, b.fields?.m2 ?? b.listing.sizeSqm, 0.1) !== true) return false;
   const ca = civicOf(a), cb = civicOf(b);
   if (ca && cb && ca !== cb) return false;
+  const m2a = a.fields?.m2 ?? a.listing.sizeSqm, m2b = b.fields?.m2 ?? b.listing.sizeSqm;
   const sa = streetKey(a);
-  if (sa && sa === streetKey(b)) return true;
+  if (sa && sa === streetKey(b)) return near(m2a, m2b, 0.3) === true;
+  if (near(m2a, m2b, 0.1) !== true) return false;
   return preciseEnough(a.geo) && preciseEnough(b.geo) && haversineKm(a.geo, b.geo) <= SAME_BUILDING_KM;
 }
 

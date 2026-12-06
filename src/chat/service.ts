@@ -15,7 +15,9 @@ export interface ChatContext {
   profile: ReturnType<typeof loadProfile>;
   stats: ReturnType<typeof buildStats>;
   listings: { key: string; title: string; url: string; price: number | null; zone: string | null;
-    description: string; score: number | null; verdict: string | null; status: string }[];
+    description: string; score: number | null; verdict: string | null; status: string;
+    /** Appunti dell'utente sulla casa: li scrive lui, la chat li legge soltanto. */
+    note?: string }[];
 }
 export interface ChatEntry {
   id: string; role: 'user' | 'assistant'; content: string; createdAt: string; context?: ChatContext;
@@ -28,7 +30,7 @@ const SavedContext = z.object({ capturedAt: z.string(),
   profile: z.object({ searches: z.array(z.object({ label: z.string(), maxPrice: z.number() })) }),
   stats: z.object({ total: z.number() }), listings: z.array(z.object({ key: z.string(), title: z.string(), url: z.string(),
     price: z.number().nullable(), zone: z.string().nullable(), description: z.string(), score: z.number().nullable(),
-    verdict: z.string().nullable(), status: z.string() })) });
+    verdict: z.string().nullable(), status: z.string(), note: z.string().optional() })) });
 const SavedHistory = z.object({ version: z.literal(1), threads: z.array(z.object({
   id: z.string().min(1), title: z.string(), createdAt: z.string(), updatedAt: z.string(), lastError: z.string().optional(),
   messages: z.array(z.object({ id: z.string().min(1), role: z.enum(['user', 'assistant']), content: z.string(),
@@ -52,7 +54,8 @@ export function captureChatContext(store: ListingStore, keys: string[]): ChatCon
     const l = record.listing;
     return { key, title: l.title.slice(0, 300), url: /^https?:\/\//i.test(l.url) ? l.url : '',
       price: l.price, zone: l.zone ?? null, description: (l.desc ?? '').slice(0, 1600),
-      score: record.ai?.score ?? null, verdict: record.ai?.verdict?.slice(0, 1000) ?? null, status: record.status };
+      score: record.ai?.score ?? null, verdict: record.ai?.verdict?.slice(0, 1000) ?? null, status: record.status,
+      ...(record.note ? { note: record.note.text.slice(0, 2000) } : {}) };
   });
   return { capturedAt: new Date().toISOString(), profile: structuredClone(loadProfile()), stats: buildStats(store.all()), listings };
 }

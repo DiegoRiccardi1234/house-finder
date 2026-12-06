@@ -12,7 +12,7 @@ People looking for rental housing in Italy, using their own Windows computer and
 
 Collect rental listings from configured sources, preserve an understandable archive and help the user compare homes. Keep scans manual and personal accounts, credentials and history local.
 
-Since 1.9 the only external services the interface itself contacts are OpenStreetMap: map tiles, and Nominatim for the reference point and for listing addresses (rate-limited and cached). Since 1.9.10 also the OpenStreetMap foot router (routing.openstreetmap.de) for walking minutes to the reference point: only the two coordinates are sent, one request per second, cached.
+Since 1.9 the only external services the interface itself contacts are OpenStreetMap: map tiles, and Nominatim for the reference point and for listing addresses (rate-limited and cached). Since 1.9.10 also the OpenStreetMap foot router (routing.openstreetmap.de) for walking minutes to the reference point: only the two coordinates are sent, one request per second, cached. Since 1.10.0 also Transitous (api.transitous.org, free and open, official GTT timetables) for public-transport minutes to the reference point: again only the two coordinates and the arrival time, one request per second, at most 40 per scan, cached for 30 days.
 
 ## Brand Personality
 

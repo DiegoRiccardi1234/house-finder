@@ -4,6 +4,7 @@ import { api } from '../api';
 import type { ChannelMeta, CityOption, ListingFilters, Profile, SearchProfile } from '../types';
 import { FilterBar } from './FilterBar';
 import { ListingCard } from './ListingCard';
+import { AddListing } from './AddListing';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
@@ -65,6 +66,7 @@ export function Dashboard({
   runRunning,
   runSynchronized,
   onArchiveChanged,
+  onAddListing,
 }: {
   filters: ListingFilters;
   onFilters: (f: ListingFilters) => void;
@@ -74,8 +76,9 @@ export function Dashboard({
   runRunning: boolean;
   runSynchronized: boolean;
   onArchiveChanged: () => void;
+  onAddListing: (url: string) => Promise<string | null>;
 }) {
-  const { items, autoDismissed, total, loading, error, actionError, refresh, setStatus } = useListings(filters, refreshToken, onArchiveChanged);
+  const { items, autoDismissed, total, loading, error, actionError, refresh, setStatus, setNote } = useListings(filters, refreshToken, onArchiveChanged);
   const [searches, setSearches] = useState<SearchProfile[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [cities, setCities] = useState<CityOption[]>([]);
@@ -119,6 +122,7 @@ export function Dashboard({
       )}
       {!runSynchronized && <p role="status" className="text-xs text-muted">Sincronizzo lo stato della scansione…</p>}
       {actionError && <Alert tone="warn" title="Stato non aggiornato">{actionError}</Alert>}
+      {profile && profile.searches.length > 0 && <AddListing onAdd={onAddListing} busy={runRunning} onGoToRun={onGoToRun} />}
       {haAnnunci && (
         <div className="flex flex-col gap-3">
           <FilterBar
@@ -213,8 +217,10 @@ export function Dashboard({
                 key={rec.key}
                 rec={rec}
                 onStatus={setStatus}
+                onNote={setNote}
                 statusDisabled={runRunning || !runSynchronized}
                 refLabel={refOf(rec.city)?.label}
+                refPoint={refOf(rec.city) ?? undefined}
                 tenant={profile?.tenant}
               />
             ))}
