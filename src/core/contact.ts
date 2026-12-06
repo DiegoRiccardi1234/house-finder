@@ -84,6 +84,18 @@ function streetKey(rec: StoredListing): string | null {
   return k.split(' ').length >= 2 ? k : null;
 }
 
+/**
+ * La stessa via anche quando un portale accorcia il nome: «via De Canal» e «via Bernardo De Canal»
+ * (06/12 su C, stessa agenzia, stessi 500 € e 55 m²). Stessa prima e ultima parola, e ogni parola
+ * della più corta presente nella più lunga.
+ */
+function sameStreet(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const [s, l] = a.length <= b.length ? [a.split(' '), b.split(' ')] : [b.split(' '), a.split(' ')];
+  return s[0] === l[0] && s.at(-1) === l.at(-1) && s.every((w) => l.includes(w));
+}
+
 const near = (a: number | null | undefined, b: number | null | undefined, tol: number): boolean | null =>
   a == null || b == null ? null : Math.abs(a - b) <= tol * Math.max(a, b);
 
@@ -140,8 +152,7 @@ export function samePortalHouse(a: StoredListing, b: StoredListing): boolean {
   const ca = civicOf(a), cb = civicOf(b);
   if (ca && cb && ca !== cb) return false;
   const m2a = a.fields?.m2 ?? a.listing.sizeSqm, m2b = b.fields?.m2 ?? b.listing.sizeSqm;
-  const sa = streetKey(a);
-  if (sa && sa === streetKey(b)) return near(m2a, m2b, 0.3) === true;
+  if (sameStreet(streetKey(a), streetKey(b))) return near(m2a, m2b, 0.3) === true;
   if (near(m2a, m2b, 0.1) !== true) return false;
   return preciseEnough(a.geo) && preciseEnough(b.geo) && haversineKm(a.geo, b.geo) <= SAME_BUILDING_KM;
 }

@@ -766,6 +766,8 @@ function transitChanged(r: StoredListing): boolean {
 
 /** Quanti voti rifare al massimo in una scansione. */
 const RESCORE_PER_RUN = 10;
+/** Quanti annunci in lista mai valutati votare al massimo in una scansione. */
+const UNSCORED_PER_RUN = 40;
 
 /**
  * Annunci visibili il cui «chi pubblica» è cambiato dopo il voto: il portale letto dopo (1.9.7),
@@ -773,23 +775,37 @@ const RESCORE_PER_RUN = 10;
  * Deciso da Diego il 02/12: solo questi, non tutto l'archivio. Dal 03/12 anche quelli votati senza
  * i minuti a piedi veri (calcolati solo dopo il voto, perché servono l'indirizzo letto dall'AI).
  */
-export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE_PER_RUN): StoredListing[] {
+export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE_PER_RUN, unscoredLimit = UNSCORED_PER_RUN): StoredListing[] {
   const out: StoredListing[] = [];
+  const unscored: StoredListing[] = [];
   for (const r of records) {
-    if (r.status === 'dismissed' || !r.ai) continue;
+    if (r.status === 'dismissed') continue;
+    if (!r.ai) {
+      unscored.push(r);
+      continue;
+    }
     const now = knownContact(r.listing);
     const contactChanged = now != null && r.scoredContact !== now;
     if (!contactChanged && !walkChanged(r) && !transitChanged(r)) continue;
     out.push(r);
   }
-  return out.sort((a, b) => (b.ai?.score ?? 0) - (a.ai?.score ?? 0)).slice(0, limit);
+  // Mai valutati ma in lista: scartati per l'area prima del voto e rimessi dai minuti a piedi o coi
+  // mezzi (06/12 su C: 70 schede senza voto). Prima i più vicini.
+  const near = (r: StoredListing) => Math.min(r.transit?.min ?? Infinity, r.walk?.min ?? Infinity);
+  unscored.sort((a, b) => near(a) - near(b) || a.key.localeCompare(b.key));
+  return [
+    ...out.sort((a, b) => (b.ai?.score ?? 0) - (a.ai?.score ?? 0)).slice(0, limit),
+    ...unscored.slice(0, unscoredLimit),
+  ];
 }
 
 /** Rifà il voto di `rescoreTargets`. Ritorna quanti ne ha rifatti. Non lancia. */
 export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<number> {
   const targets = rescoreTargets(store.all());
   if (!targets.length || !aiConfigured()) return 0;
-  log(`[rivaluto] ${targets.length} annunci: chi pubblica o i minuti a piedi o coi mezzi sono cambiati dopo il voto`);
+  const fresh = targets.filter((r) => !r.ai).length;
+  if (targets.length > fresh) log(`[rivaluto] ${targets.length - fresh} annunci: chi pubblica o i minuti a piedi o coi mezzi sono cambiati dopo il voto`);
+  if (fresh) log(`[rivaluto] ${fresh} annunci in lista ancora senza voto (rimessi dai minuti a piedi o coi mezzi)`);
   try {
     const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit)), log, { resetPenalties: false });
     let done = 0;

@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-06
+
+### Fixed
+
+- Listings dismissed for the area before the AI vote and brought back by the walking or transit
+  minutes stayed in the list without a score (70 on the first 1.10.0 scan). Each scan now scores up
+  to 40 of them, nearest first, after the usual re-scoring.
+- The same home on two portals was missed when one portal shortened the street name ("via De Canal"
+  and "via Bernardo De Canal 31", same agency, price and size). Streets now match when the first and
+  last words are the same and every word of the shorter name is in the longer one.
+
 ## [1.10.0] - 2026-12-06
 
 ### Added

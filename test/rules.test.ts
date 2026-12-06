@@ -194,11 +194,19 @@ test('stessa casa su due portali: ne resta una, l\'altra è un doppione col link
   assert.equal(cab1.status, 'new');
   assert.equal(cab2.auto?.rule, 'doppione');
 
+  // Via De Canal (06/12 su C): un portale omette il nome, l'altro no; nessuna posizione. È lei.
+  const dc1 = on('immobiliare', '15', { indirizzo: 'via Bernardo De Canal 31', prezzo: 500, m2: 55 }, {}, 83);
+  const dc2 = on('idealista', '16', { indirizzo: 'via De Canal', prezzo: 500, m2: 55 }, {}, 88);
+  applyRules([dc1, dc2], profile(), NOW);
+  assert.deepEqual([dc1.auto?.rule, dc2.status], ['doppione', 'new']);
+
   // Case diverse: m² troppo lontani anche nella stessa via, senza m², civici diversi, o solo vicine.
   for (const [fa, fb] of [
     [{ indirizzo: 'via Caboto', locali: 1, m2: 30 }, { indirizzo: 'via Caboto', locali: 1, m2: 20 }],
     [{ indirizzo: 'via Tunisi', m2: null }, { indirizzo: 'via Tunisi', m2: 55 }],
     [{ indirizzo: 'via Tunisi 131' }, { indirizzo: 'via Tunisi 7' }],
+    [{ indirizzo: 'via De Canal' }, { indirizzo: 'corso De Canal' }],
+    [{ indirizzo: 'via Roma' }, { indirizzo: 'via Romagna' }],
   ] as Partial<ListingFields>[][]) {
     const x = on('subito', '5', fa!), y = on('immobiliare', '6', fb!);
     applyRules([x, y], profile(), NOW);

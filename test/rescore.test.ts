@@ -26,9 +26,9 @@ test('rescoreTargets: visibili il cui «chi pubblica» è cambiato dopo il voto,
     rec('giafatto', { scoredContact: 'agenzia' }, { advertiser: { company: true, name: 'X' } }),
     rec('ignoto', {}), // il codice non sa chi pubblica: niente da correggere
     rec('scartato', { status: 'dismissed' }, { desc: PAID }),
-    rec('senzavoto', { ai: null }, { desc: PAID }),
+    rec('senzavoto', { ai: null }, { desc: PAID }), // mai valutato: in coda, dalla 1.10.1
   ];
-  assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['gorizia', 'agenzia']);
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['gorizia', 'agenzia', 'senzavoto']);
 });
 
 test('forAi: i minuti a piedi veri in testa, prima delle foto', () => {
@@ -72,4 +72,16 @@ test('rescoreTargets: minuti coi mezzi arrivati dopo il voto (1.10.0)', () => {
     rec('senzamezzi', { walk, scoredWalkMin: 40 }),
   ];
   assert.deepEqual(rescoreTargets(list).map((r) => r.key).sort(), ['cambiato', 'massena']);
+});
+
+test('rescoreTargets: in lista ma mai valutati (rimessi dai minuti dopo lo scarto per area), prima i più vicini', () => {
+  const t = (min: number) => ({ min, transfers: 0, lines: ['bus 4'], pair: 't' });
+  const list = [
+    rec('lontano', { ai: undefined, transit: t(24) }),
+    rec('vicino', { ai: undefined, walk: { min: 12, m: 900, pair: 'p' } }),
+    rec('scartato', { ai: undefined, status: 'dismissed' }),
+    rec('votato'),
+  ];
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['vicino', 'lontano']);
+  assert.deepEqual(rescoreTargets(list, 10, 1).map((r) => r.key), ['vicino']);
 });
