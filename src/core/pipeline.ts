@@ -55,7 +55,16 @@ export interface RunOptions {
   transit?: false | ((from: GeoPoint, to: { lat: number; lng: number }, c: Commute) => Promise<TransitInfo | 'none' | null>);
   /** Se aprire le pagine degli annunci spariti dai risultati per sapere se sono tolti. Default sì. */
   checkGone?: boolean;
+  /**
+   * «Interrompi scansione»: si guarda fra un pezzo e l'altro (una pagina, un gruppo di voti, un
+   * gruppo Facebook, una posizione). Quello che è già letto si salva; il resto lo fa la scansione dopo,
+   * perché fermarla l'ha deciso chi la guarda.
+   */
+  signal?: AbortSignal;
 }
+
+/** Chi guarda ha chiesto di fermare la scansione. */
+const stopRequested = (opts: { signal?: AbortSignal }): boolean => opts.signal?.aborted === true;
 
 export interface RunResult {
   channel: ChannelId;
@@ -76,6 +85,8 @@ export interface RunSummary {
   startedAt: string;
   finishedAt: string;
   outcome?: RunOutcome;
+  /** Fermata da chi la guardava prima della fine: quello che c'è è salvato, il resto alla prossima. */
+  stopped?: boolean;
 }
 
 function resolveLog(opts: RunOptions): LogFn {
@@ -162,16 +173,37 @@ export async function ingest(
   // a fine ingest, arriva allo stesso esito perché guarda gli stessi dati.
   const preProfile = doScore && needAi.length ? loadProfile() : null;
   const preDismissed = new Set<string>();
+  // Posizione trovata dal titolo prima del voto: entra nel record, così non si cerca due volte.
+  const preGeo = new Map<string, GeoPoint>();
   // Aggiunto a mano: lo si valuta sempre, qualunque cosa dicano le regole.
   if (preProfile && !hints.manual) {
     // Inserzionisti già visti dichiararsi servizio a pagamento, in archivio o in questa raccolta.
     const paid = paidServiceNames([...store.all().map((r) => r.listing), ...unique]);
+    const geocode = opts.geocode === false ? null : (opts.geocode ?? defaultGeocode);
+    let fromTitle = 0, titled = 0;
     for (const l of needAi) {
       const key = dedupKey(l);
       const prev = store.get(key);
       if (prev?.manualAt) continue; // scelto a mano: si valuta comunque
-      if (checkRules(provisionalRecord(l, key, channel, prev, hints.cityByKey?.get(key)), preProfile, paid)) preDismissed.add(key);
+      const rec = provisionalRecord(l, key, channel, prev, hints.cityByKey?.get(key));
+      // Senza posizione la regola dell'area non decide, e l'annuncio va all'AI per essere scartato
+      // subito dopo: il 06/12 su C 189 Idealista (l'elenco non dà coordinate), tutti con via e civico
+      // nel titolo. Con il civico la posizione è precisa quanto quella che l'AI leggerebbe dal testo.
+      const address = !rec.geo && geocode && !stopRequested(opts) ? titleAddress(l.title) : null;
+      if (address && geocode) {
+        titled++;
+        if (titled === LONG_QUEUE) log(`[${channel}] posizione dal titolo prima del voto: molti indirizzi nuovi, ~1 al secondo (poi restano in memoria)…`);
+        const { cityLabel, bbox } = searchArea(rec, preProfile);
+        const point = await geocode(address, cityLabel, bbox);
+        if (point) {
+          rec.geo = point;
+          preGeo.set(key, point);
+          fromTitle++;
+        }
+      }
+      if (checkRules(rec, preProfile, paid)) preDismissed.add(key);
     }
+    if (titled) log(`[${channel}] posizione dal titolo prima del voto: ${fromTitle}/${titled} indirizzi`);
     if (preDismissed.size) log(`[${channel}] ${preDismissed.size} scartati dalle regole prima dell'AI (niente voto)`);
   }
   const scoreTargets = needAi.filter((l) => !preDismissed.has(dedupKey(l)));
@@ -182,11 +214,14 @@ export async function ingest(
 
   let scores = new Map<string, ScoreResult>();
   let visions = new Map<string, string>();
-  if (doScore && scoreTargets.length) {
+  if (doScore && scoreTargets.length && stopRequested(opts)) {
+    // Fermata da te: si salvano senza voto, li vota la scansione dopo (`rescoreTargets`).
+    log(`[${channel}] scansione fermata: ${scoreTargets.length} annunci salvati senza voto, li valuto alla prossima`);
+  } else if (doScore && scoreTargets.length) {
     // Stadio 1 (vision): descrive le foto, se attivo. Plus non bloccante.
     if (opts.vision ?? visionConfigured()) {
       try {
-        visions = await describePhotos(scoreTargets, log, photoOf);
+        visions = await describePhotos(scoreTargets, log, photoOf, opts.signal);
         if (visions.size) log(`[${channel}] vision: ${visions.size} foto descritte`);
       } catch (e) {
         log(`[${channel}] vision fallita: ${(e as Error).message}`);
@@ -201,9 +236,11 @@ export async function ingest(
     });
     try {
       log(`[${channel}] valuto ${enriched.length} annunci con l'AI…`);
-      scores = await scoreBatch(enriched, log, { resetPenalties: false });
+      scores = await scoreBatch(enriched, log, { resetPenalties: false, signal: opts.signal });
       const missing = enriched.filter((l) => !scores.has(dedupKey(l))).length;
-      if (missing) {
+      if (missing && stopRequested(opts)) {
+        log(`[${channel}] scansione fermata: ${missing}/${enriched.length} annunci salvati senza voto, li valuto alla prossima`);
+      } else if (missing) {
         const msg = `Valutazione AI assente per ${missing}/${enriched.length} annunci; riproverò alla prossima scansione`;
         log(`[${channel}] ${msg}`);
         errors.push(msg);
@@ -228,7 +265,7 @@ export async function ingest(
     // La posizione del portale vince sulla ricerca dell'indirizzo, ma non se è solo il quartiere e
     // l'archivio ha già un punto più preciso (via o civico trovato da noi).
     const prevGeo = store.get(key)?.geo;
-    const geo = l.geo && !(GEO_RANK[l.geo.precision] < GEO_RANK[prevGeo?.precision ?? 'zone']) ? l.geo : undefined;
+    const geo = (l.geo && !(GEO_RANK[l.geo.precision] < GEO_RANK[prevGeo?.precision ?? 'zone']) ? l.geo : undefined) ?? preGeo.get(key);
     const rec = isFresh
       ? store.upsert(l, now, {
           channel,
@@ -261,14 +298,14 @@ export async function ingest(
 
   // Posizione e regole dopo il voto: servono l'indirizzo estratto e il conflitto inquilino.
   const profile = loadProfile();
-  await locateListings(store, profile, log, channel, opts.geocode);
+  await locateListings(store, profile, log, channel, opts.geocode, opts.signal);
   const rules = applyRules(store.all(), profile, now);
   if (rules.dismissed || rules.restored || rules.ask) {
     log(`[${channel}] regole del profilo: ${rules.dismissed} scartati in automatico · ${rules.restored} rimessi fra i nuovi · ${rules.ask} da chiedere`);
   }
   // Dopo le regole: il percorso a piedi serve solo a chi resta visibile (o è fuori solo per l'area).
-  const walked = await walkListings(store, profile, log, channel, opts.walk);
-  const rode = await transitListings(store, profile, log, channel, opts.transit);
+  const walked = await walkListings(store, profile, log, channel, opts.walk, opts.signal);
+  const rode = await transitListings(store, profile, log, channel, opts.transit, opts.signal);
   // Minuti nuovi possono salvare chi è fuori dal disegno ma vicino davvero: le regole si rifanno.
   if (profile.commute && (walked || rode)) {
     const again = applyRules(store.all(), profile, now);
@@ -351,6 +388,7 @@ export async function locateListings(
   log: LogFn,
   channel: string,
   geocode: RunOptions['geocode'] = defaultGeocode,
+  signal?: AbortSignal,
 ): Promise<number> {
   if (geocode === false) return 0;
   // L'indirizzo letto dall'AI; se manca, la via scritta nel titolo (l'AI a volte la salta).
@@ -372,11 +410,11 @@ export async function locateListings(
     .sort((a, b) => Number(Boolean(a.geo)) - Number(Boolean(b.geo))) // prima chi non ha nessuna posizione
     .slice(0, GEOCODE_PER_RUN);
   let found = 0;
+  let tried = 0;
   for (const rec of targets) {
-    const city = cityOf(rec, profile);
-    const zone = city ? profile.zones.find((z) => z.city === city) : undefined;
-    const bbox = zone?.area?.polygon ? bboxOf(zone.area.polygon) : zone?.riferimento ? bboxOf(around(zone.riferimento), 0) : null;
-    const cityLabel = city ? labelOf(city) : (rec.fields?.citta ?? '');
+    if (signal?.aborted) break;
+    tried++;
+    const { cityLabel, bbox } = searchArea(rec, profile);
     const address = addressOf(rec);
     let hit = await geocode(address ?? zoneQuery(rec)!, cityLabel, bbox);
     let fromZone = !address;
@@ -395,8 +433,37 @@ export async function locateListings(
       found++;
     }
   }
-  if (targets.length) log(`[${channel}] posizione trovata per ${found}/${targets.length} indirizzi`);
+  if (targets.length) log(`[${channel}] ${progressLine('posizione dagli indirizzi:', found, tried, targets.length, 'trovate')}`);
   return found;
+}
+
+/**
+ * Riga di log di una coda (posizioni, piedi, mezzi): «percorso a piedi: 12/14 calcolati». Fermata
+ * da te prima di iniziare: «percorso a piedi: 46 alla prossima (scansione fermata)», non «0/0».
+ */
+function progressLine(what: string, found: number, tried: number, total: number, done: string): string {
+  const left = total - tried;
+  if (!left) return `${what} ${found}/${tried} ${done}`;
+  if (!tried) return `${what} ${left} alla prossima (scansione fermata)`;
+  return `${what} ${found}/${tried} ${done} (scansione fermata: altri ${left} alla prossima)`;
+}
+
+/** Dove cercare un indirizzo dell'annuncio: la città e il riquadro della sua zona (area o dintorni del riferimento). */
+function searchArea(rec: StoredListing, profile: Profile): { cityLabel: string; bbox: [number, number, number, number] | null } {
+  const city = cityOf(rec, profile);
+  const zone = city ? profile.zones.find((z) => z.city === city) : undefined;
+  const bbox = zone?.area?.polygon ? bboxOf(zone.area.polygon) : zone?.riferimento ? bboxOf(around(zone.riferimento), 0) : null;
+  return { cityLabel: city ? labelOf(city) : (rec.fields?.citta ?? ''), bbox };
+}
+
+/**
+ * La via col civico scritta nel titolo («Monolocale in Via Saluzzo, 1, San Salvario, Torino» →
+ * «via saluzzo 1»), solo se il civico c'è. Senza civico una via lunga (un corso) darebbe un punto a
+ * metà strada: per scartare prima del voto non basta, e se ne occupa l'AI come sempre.
+ */
+export function titleAddress(title: string | null | undefined): string | null {
+  const street = streetFromText(title);
+  return street && /\d/.test(street.split(' ').pop() ?? '') ? street : null;
 }
 
 /** Un quadrato di ~15 km attorno al riferimento, quando non c'è un'area disegnata. */
@@ -435,6 +502,7 @@ export async function walkListings(
   log: LogFn,
   channel: string,
   walk: RunOptions['walk'] = defaultWalk,
+  signal?: AbortSignal,
 ): Promise<number> {
   if (walk === false) return 0;
   const todo: { rec: StoredListing; ref: { lat: number; lng: number }; pair: string }[] = [];
@@ -450,13 +518,16 @@ export async function walkListings(
   }
   let found = 0;
   if (todo.length > LONG_QUEUE) log(`[${channel}] percorso a piedi: ${todo.length} da calcolare, ~${Math.ceil(todo.length / 60)} min (solo la prima volta, poi restano in memoria)`);
+  let tried = 0;
   for (const [i, { rec, ref, pair }] of todo.slice(0, WALK_PER_RUN).entries()) {
+    if (signal?.aborted) break;
+    tried++;
     if (i && i % 100 === 0) log(`[${channel}] percorso a piedi: ${i}/${todo.length}…`);
     const m = await walk(rec.geo!, ref);
     rec.walk = m == null ? null : { m, min: minutesOf(m), pair };
     if (m != null) found++;
   }
-  if (todo.length) log(`[${channel}] percorso a piedi: ${found}/${Math.min(todo.length, WALK_PER_RUN)} calcolati`);
+  if (todo.length) log(`[${channel}] ${progressLine('percorso a piedi:', found, tried, Math.min(todo.length, WALK_PER_RUN), 'calcolati')}`);
   return found;
 }
 
@@ -485,6 +556,7 @@ export async function transitListings(
   log: LogFn,
   channel: string,
   transit: RunOptions['transit'] = defaultTransit,
+  signal?: AbortSignal,
 ): Promise<number> {
   const c = profile.commute;
   if (transit === false || !c) return 0;
@@ -513,7 +585,10 @@ export async function transitListings(
   todo.sort((a, b) => rank(a.rec) - rank(b.rec) || (a.rec.walk?.min ?? 999) - (b.rec.walk?.min ?? 999));
   let found = 0;
   if (todo.length > LONG_QUEUE) log(`[${channel}] mezzi pubblici: ${todo.length} da calcolare, ~${Math.ceil(todo.length / 60)} min (solo la prima volta, poi restano in memoria)`);
+  let tried = 0;
   for (const [i, { rec, ref, pair }] of todo.slice(0, TRANSIT_PER_RUN).entries()) {
+    if (signal?.aborted) break;
+    tried++;
     if (i && i % 100 === 0) log(`[${channel}] mezzi pubblici: ${i}/${todo.length}…`);
     const t = await transit(rec.geo!, ref, c);
     if (t === 'none') {
@@ -525,7 +600,7 @@ export async function transitListings(
       if (t) found++;
     }
   }
-  if (todo.length) log(`[${channel}] mezzi pubblici: ${found}/${Math.min(todo.length, TRANSIT_PER_RUN)} calcolati${todo.length > TRANSIT_PER_RUN ? ` (altri ${todo.length - TRANSIT_PER_RUN} alla prossima)` : ''}`);
+  if (todo.length) log(`[${channel}] ${progressLine('mezzi pubblici:', found, tried, todo.length, 'calcolati')}`);
   return found;
 }
 
@@ -642,7 +717,9 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
     const ctx = await newContext(browser); // dentro il try: se lancia, il browser viene comunque chiuso
     try {
       for (const profile of searches) {
+        if (stopRequested(opts)) break;
         for (const source of active) {
+          if (stopRequested(opts)) break;
           const ch = source.name as ChannelId;
           try {
             const search = portalCap ? { ...profile, maxPrice: Math.max(profile.maxPrice, portalCap) } : profile;
@@ -652,6 +729,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
             let pages = '';
             const listings = await source.fetch(search, ctx, {
               maxPages: plan.maxPages,
+              signal: opts.signal,
               isKnown: (l) => !opts.store.isNew(l),
               stopOnKnown: plan.stopOnKnown,
               wantsDetail: (l) => opts.store.isNew(l) && matches(l, search)
@@ -692,13 +770,14 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
       // Tre schede di fila non lette = portale che blocca: si smette e si riprova alla scansione dopo.
       const unread = (src: string) => opts.store.all()
         .filter((r) => r.listing.source === src && r.status !== 'dismissed' && !r.listing.desc?.includes('COSTI:'));
-      if (active.some((s) => s.name === 'immobiliare')) {
+      if (active.some((s) => s.name === 'immobiliare') && !stopRequested(opts)) {
         const todo = unread('immobiliare');
         if (todo.length) {
           const page = await ctx.newPage();
           let read = 0, fails = 0;
           try {
             for (const r of todo) {
+              if (stopRequested(opts)) break;
               const costi = await readImmobiliareCosts(page, r.listing.url).catch(() => null);
               if (!costi) {
                 if (++fails >= 3) break;
@@ -711,14 +790,15 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           } finally {
             await page.close();
           }
-          log(`[immobiliare] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ' (le altre alla prossima: il portale non risponde)' : ''}`);
+          log(`[immobiliare] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ` (le altre alla prossima: ${stopRequested(opts) ? 'scansione fermata' : 'il portale non risponde'})` : ''}`);
         }
       }
-      if (active.some((s) => s.name === 'idealista')) {
+      if (active.some((s) => s.name === 'idealista') && !stopRequested(opts)) {
         const todo = unread('idealista');
         if (todo.length) {
           let read = 0, fails = 0;
           for (const r of todo) {
+            if (stopRequested(opts)) break;
             const full = await fetchIdealistaDetail(ctx, r.listing.url).catch(() => null);
             if (!full?.text) {
               if (++fails >= 3) break;
@@ -730,12 +810,13 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
             if (full.advertiser) r.listing.advertiser = full.advertiser;
             read++;
           }
-          log(`[idealista] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ' (le altre alla prossima: il portale non risponde)' : ''}`);
+          log(`[idealista] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ` (le altre alla prossima: ${stopRequested(opts) ? 'scansione fermata' : 'il portale non risponde'})` : ''}`);
         }
       }
       // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
       // Solo per i portali che hanno risposto, altrimenti «non trovato» non vuol dire niente.
-      if (opts.checkGone !== false) {
+      // Scansione fermata: le ricerche non lette a fondo non dicono niente su cosa manca.
+      if (opts.checkGone !== false && !stopRequested(opts)) {
         try {
           const { GONE_SOURCES, goneCandidates, markGone } = await import('./gone.js');
           const answered = active.map((s) => s.name).filter((n) => succeededBy.get(n as ChannelId) && (GONE_SOURCES as readonly string[]).includes(n));
@@ -832,14 +913,14 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
 }
 
 /** Rifà il voto di `rescoreTargets`. Ritorna quanti ne ha rifatti. Non lancia. */
-export async function rescoreChanged(store: ListingStore, log: LogFn): Promise<number> {
+export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: AbortSignal): Promise<number> {
   const targets = rescoreTargets(store.all());
   if (!targets.length || !aiConfigured()) return 0;
   const fresh = targets.filter((r) => !r.ai).length;
   if (targets.length > fresh) log(`[rivaluto] ${targets.length - fresh} annunci: chi pubblica o i minuti a piedi o coi mezzi sono cambiati dopo il voto`);
   if (fresh) log(`[rivaluto] ${fresh} annunci in lista ancora senza voto (rimessi dai minuti a piedi o coi mezzi)`);
   try {
-    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit)), log, { resetPenalties: false });
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit)), log, { resetPenalties: false, signal });
     let done = 0;
     for (const r of targets) {
       const res = scores.get(r.key);
@@ -943,14 +1024,14 @@ export async function runFacebook(opts: RunOptions): Promise<RunResult> {
     // invece ferma tutto: quello che è già stato letto si tiene, il resto non si può leggere.
     let closed = false;
     try {
-      collected.push(...(await scrapeGroups(ctx, groups, FB_MAX_SCROLL, onError)));
+      collected.push(...(await scrapeGroups(ctx, groups, FB_MAX_SCROLL, onError, opts.signal)));
     } catch (e) {
       closed = isBrowserClosed(e);
       onError(closed ? (e as Error).message : `gruppi falliti: ${(e as Error).message}`);
     }
-    if (!closed) {
+    if (!closed && !stopRequested(opts)) {
       try {
-        collected.push(...(await scrapeMarketplace(ctx, market, FB_MAX_SCROLL, onError)));
+        collected.push(...(await scrapeMarketplace(ctx, market, FB_MAX_SCROLL, onError, opts.signal)));
       } catch (e) {
         closed = isBrowserClosed(e);
         onError(closed ? (e as Error).message : `marketplace fallito: ${(e as Error).message}`);
@@ -1077,7 +1158,7 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
     }
   };
 
-  if (channels.includes('email')) {
+  if (channels.includes('email') && !stopRequested(opts)) {
     const checkpoint = opts.store.checkpoint();
     try {
       const { result, finalize } = await runEmail(opts);
@@ -1097,7 +1178,7 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
     }
   }
 
-  if (scraperChannels.length) {
+  if (scraperChannels.length && !stopRequested(opts)) {
     const checkpoint = opts.store.checkpoint();
     const channelResults: RunResult[] = [];
     try {
@@ -1110,7 +1191,7 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
     await save('scrapers', channelResults, checkpoint);
   }
 
-  if (channels.includes('facebook')) {
+  if (channels.includes('facebook') && !stopRequested(opts)) {
     const checkpoint = opts.store.checkpoint();
     let result: RunResult;
     try {
@@ -1124,9 +1205,9 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
   }
 
   // Voti dati senza sapere chi pubblica davvero: si rifanno (pochi, solo i visibili).
-  if (!saveFailed && (opts.score ?? aiConfigured())) {
+  if (!saveFailed && !stopRequested(opts) && (opts.score ?? aiConfigured())) {
     const checkpoint = opts.store.checkpoint();
-    const n = await rescoreChanged(opts.store, log);
+    const n = await rescoreChanged(opts.store, log, opts.signal);
     if (n) {
       applyRules(opts.store.all(), loadProfile(), new Date().toISOString());
       await save('rivaluto', [], checkpoint);
@@ -1146,10 +1227,14 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
 
   const finishedAt = new Date().toISOString();
   const totFresh = results.reduce((n, r) => n + r.fresh, 0);
-  const outcome: RunOutcome = results.every((r) => r.outcome === 'succeeded')
-    ? 'succeeded'
-    : results.every((r) => r.outcome === 'failed') ? 'failed' : 'partial';
-  const label = outcome === 'succeeded' ? '✅ completata' : outcome === 'partial' ? '⚠️ completata con problemi' : '❌ fallita';
-  log(`${label} · Run ${runId} · nuovi salvati: ${totFresh} · in memoria: ${opts.store.size}`);
-  return { runId, channels, results, startedAt, finishedAt, outcome };
+  const stopped = stopRequested(opts);
+  // Fermata da te non è «riuscita»: manca del lavoro, anche se nessun canale ha sbagliato.
+  const outcome: RunOutcome = stopped
+    ? (results.length && results.every((r) => r.outcome === 'failed') ? 'failed' : 'partial')
+    : results.every((r) => r.outcome === 'succeeded')
+      ? 'succeeded'
+      : results.every((r) => r.outcome === 'failed') ? 'failed' : 'partial';
+  const label = stopped ? '⏹ fermata da te' : outcome === 'succeeded' ? '✅ completata' : outcome === 'partial' ? '⚠️ completata con problemi' : '❌ fallita';
+  log(`${label} · Run ${runId} · nuovi salvati: ${totFresh} · in memoria: ${opts.store.size}${stopped ? ' · il resto lo finisce la prossima scansione' : ''}`);
+  return { runId, channels, results, startedAt, finishedAt, outcome, ...(stopped ? { stopped: true } : {}) };
 }

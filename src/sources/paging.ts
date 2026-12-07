@@ -34,9 +34,11 @@ export interface PageOptions {
    * di Immobiliare stanno solo lì, e aprirla per una casa fuori area è tempo perso.
    */
   wantsDetail?: (l: Listing) => boolean;
+  /** Scansione fermata da chi la guarda: niente pagine dopo quella in corso (né schede). */
+  signal?: AbortSignal;
 }
 
-export type StopReason = 'known' | 'cap' | 'end' | 'error';
+export type StopReason = 'known' | 'cap' | 'end' | 'error' | 'stopped';
 
 export interface PageReport {
   pages: number;
@@ -59,6 +61,10 @@ export async function paginate(readPage: (n: number) => Promise<Listing[]>, opts
   let stop: StopReason = 'cap';
   let error: string | undefined;
   for (let n = 1; n <= max; n++) {
+    if (n > 1 && opts.signal?.aborted) {
+      stop = 'stopped';
+      break;
+    }
     if (n > 1) await sleep(opts.pauseMs ?? 1500 + Math.floor(Math.random() * 1000));
     let list: Listing[];
     try {
@@ -89,7 +95,7 @@ export async function paginate(readPage: (n: number) => Promise<Listing[]>, opts
 /** Riga di log: «pagine 1-4 (già viste)». */
 export function describePages(r: PageReport): string {
   const range = r.pages > 1 ? `pagine 1-${r.pages}` : 'pagina 1';
-  const why = { known: 'poi già viste', cap: 'tetto raggiunto', end: 'finiti i risultati', error: 'interrotto' }[r.stop];
+  const why = { known: 'poi già viste', cap: 'tetto raggiunto', end: 'finiti i risultati', error: 'interrotto', stopped: 'scansione fermata' }[r.stop];
   return `${range} (${why})`;
 }
 

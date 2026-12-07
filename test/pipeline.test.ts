@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ListingStore } from '../src/core/store.js';
-import { ingest, runEmail, runPipeline } from '../src/core/pipeline.js';
+import { ingest, runEmail, runPipeline, titleAddress, walkListings } from '../src/core/pipeline.js';
 import type { Listing } from '../src/core/types.js';
 import { Mailbox, type EmailMessage } from '../src/sources/email/imap.js';
 import { invalidateMail } from '../src/config/mail.js';
@@ -249,6 +249,109 @@ test('ingest: AI parziale resta visibile; scansione successiva recupera solo il 
     assert.equal(fixture.store.get('immobiliare:2')?.status, 'contacted');
     assert.equal(calls, 2);
   } finally { endScoringTask(); }
+});
+
+test('ingest: scansione fermata salva gli annunci senza voto e senza chiamare l\'AI; la scansione dopo li vota', async (t) => {
+  const fixture = await isolatedMailbox(t, []);
+  process.env.CUSTOM_BASE_URL = 'http://test.invalid';
+  process.env.AI_PROVIDER = 'custom';
+  process.env.AI_MODEL = 'test-26b-instruct';
+  invalidateRegistry();
+  let calls = 0;
+  t.mock.method(getProvider('custom'), 'chat', async () => {
+    calls++;
+    return { text: JSON.stringify({ scores: [{ id: 'immobiliare:1', score: 70 }, { id: 'immobiliare:2', score: 75 }] }), finishReason: 'stop' };
+  });
+  const logs: string[] = [];
+  const ctrl = new AbortController();
+  ctrl.abort();
+  const stopped = await ingest([L('1'), L('2')], 'immobiliare', { store: fixture.store, score: true, vision: false, log: (m) => logs.push(m), signal: ctrl.signal });
+  assert.equal(calls, 0, 'nessuna chiamata AI dopo lo stop');
+  assert.equal(stopped.fresh, 2, 'salvati comunque');
+  assert.equal(stopped.outcome, 'succeeded', 'fermarla non è un errore del canale');
+  assert.equal(fixture.store.get('immobiliare:1')?.ai, null);
+  assert.ok(logs.some((l) => /scansione fermata: 2 annunci salvati senza voto/.test(l)));
+  beginScoringTask();
+  try {
+    await ingest([L('1'), L('2')], 'immobiliare', { store: fixture.store, score: true, vision: false, log: () => {} });
+  } finally { endScoringTask(); }
+  assert.equal(calls, 1);
+  assert.equal(fixture.store.get('immobiliare:2')?.ai?.score, 75);
+});
+
+test('walkListings: scansione fermata a metà coda tiene i minuti già calcolati e lascia gli altri', async () => {
+  const { dir, store } = await freshStore();
+  try {
+    const ref = { lat: 45.03822, lng: 7.65225 };
+    const profile = { zones: [{ city: 'torino', riferimento: ref }] } as unknown as Parameters<typeof walkListings>[1];
+    for (const id of ['1', '2', '3']) {
+      const rec = store.upsert(L(id), '2026-12-07T00:00:00.000Z', { channel: 'immobiliare', city: 'torino' });
+      rec.geo = { lat: 45.04 + Number(id) / 1000, lng: 7.65, precision: 'address', source: 'geocode' };
+    }
+    const ctrl = new AbortController();
+    const logs: string[] = [];
+    let calls = 0;
+    await walkListings(store, profile, (m) => logs.push(m), 'immobiliare', async () => {
+      calls++;
+      ctrl.abort(); // fermata durante il primo calcolo
+      return 800;
+    }, ctrl.signal);
+    assert.equal(calls, 1);
+    assert.equal(store.all().filter((r) => r.walk).length, 1);
+    assert.ok(logs.some((l) => /1\/1 calcolati \(scansione fermata: altri 2 alla prossima\)/.test(l)), logs.join('\n'));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('titleAddress: via col civico dal titolo, niente senza civico', () => {
+  assert.equal(titleAddress('Monolocale in Via Saluzzo, 1, San Salvario, Torino'), 'via saluzzo 1');
+  assert.equal(titleAddress('Bilocale in Corso Unione Sovietica, 216, Mirafiori Nord, Torino'), 'corso unione sovietica 216');
+  assert.equal(titleAddress('Monolocale a Borgo San Paolo, Torino'), null, 'solo quartiere');
+  assert.equal(titleAddress('Bilocale in Corso Siracusa, Santa Rita, Torino'), null, 'via senza civico: un corso lungo darebbe un punto a caso');
+});
+
+test('ingest: posizione dal titolo prima del voto, fuori area = scartato senza AI; dentro = votato con la posizione', async (t) => {
+  const fixture = await isolatedMailbox(t, []);
+  process.env.CUSTOM_BASE_URL = 'http://test.invalid';
+  process.env.AI_PROVIDER = 'custom';
+  process.env.AI_MODEL = 'test-26b-instruct';
+  invalidateRegistry();
+  const AREA = [[45.02, 7.63], [45.06, 7.63], [45.06, 7.68], [45.02, 7.68]];
+  await writeFile(join(fixture.dir, 'local', 'profile.json'), JSON.stringify({
+    searches: [{ id: 'test', city: 'torino', label: 'Test', maxPrice: 750 }],
+    zones: [{ city: 'torino', keep: [], avoid: [], area: { polygon: AREA }, riferimento: { label: 'Lavoro', address: 'CSI', lat: 45.03822, lng: 7.65225 } }],
+    musts: [], notes: '',
+  }));
+  invalidateProfile();
+  t.after(() => invalidateProfile());
+  const prompts: string[] = [];
+  t.mock.method(getProvider('custom'), 'chat', async (req: unknown) => {
+    prompts.push(JSON.stringify(req));
+    return { text: '{"scores":[{"id":"idealista:in","score":70}]}', finishReason: 'stop' };
+  });
+  const asked: string[] = [];
+  const geocode = async (address: string) => {
+    asked.push(address);
+    return address === 'via fontanesi 23'
+      ? { lat: 45.0700, lng: 7.7000, precision: 'address' as const, source: 'geocode' as const } // Vanchiglietta: ben fuori dal disegno
+      : { lat: 45.0400, lng: 7.6500, precision: 'address' as const, source: 'geocode' as const }; // dentro
+  };
+  const I = (id: string, title: string): Listing => ({ source: 'idealista', id, url: `https://www.idealista.it/immobile/${id}/`, title, price: 600, rooms: 2 });
+  const logs: string[] = [];
+  beginScoringTask();
+  try {
+    await ingest([I('out', 'Bilocale in Via Fontanesi, 23, Vanchiglietta, Torino'), I('in', 'Bilocale in Via Tripoli, 10, Santa Rita, Torino'), I('zone', 'Bilocale a Borgo San Paolo, Torino')],
+      'idealista', { store: fixture.store, score: true, vision: false, geocode, walk: false, transit: false, log: (m) => logs.push(m) });
+  } finally { endScoringTask(); }
+  assert.deepEqual(asked.slice(0, 2), ['via fontanesi 23', 'via tripoli 10'], 'solo i titoli col civico, prima del voto');
+  assert.equal(prompts.length, 1);
+  assert.ok(!prompts[0]!.includes('idealista:out'), 'fuori area: niente AI');
+  assert.ok(prompts[0]!.includes('idealista:in') && prompts[0]!.includes('idealista:zone'), 'dentro e senza civico: all\'AI come prima');
+  const out = fixture.store.get('idealista:out')!;
+  assert.equal(out.ai, null);
+  assert.equal(out.auto?.rule, 'area');
+  assert.equal(out.geo?.precision, 'address', 'la posizione trovata resta nel record');
+  assert.equal(fixture.store.get('idealista:in')?.ai?.score, 70);
+  assert.ok(logs.some((l) => /posizione dal titolo prima del voto: 2\/2 indirizzi/.test(l)), logs.join('\n'));
 });
 
 test('ingest: chi viola una regola decidibile senza AI non arriva all\'AI, nemmeno alla scansione dopo', async (t) => {

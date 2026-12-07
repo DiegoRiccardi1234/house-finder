@@ -19,6 +19,8 @@ export interface RunStatus {
   runId: string | null;
   channels: ChannelId[];
   startedAt: string | null;
+  /** Chi guarda ha chiesto di fermarla: finisce il pezzo in corso, salva e chiude. */
+  stopping: boolean;
   summary: RunSummary | null; // ultima run conclusa (quando non in corso)
 }
 
@@ -34,6 +36,7 @@ export class RunManager {
   private buffer: SseEvent[] = [];
   private lastSummary: RunSummary | null = null;
   private subscribers = new Set<(e: SseEvent) => void>();
+  private controller: AbortController | null = null;
 
   get isRunning(): boolean {
     return this.running;
@@ -45,8 +48,25 @@ export class RunManager {
       runId: this.runId,
       channels: this.channels,
       startedAt: this.startedAt,
+      stopping: this.running && Boolean(this.controller?.signal.aborted),
       summary: this.running ? null : this.lastSummary,
     };
+  }
+
+  /**
+   * Chiede alla run in corso di fermarsi. Non la uccide: la pipeline guarda il segnale fra un pezzo
+   * e l'altro (una pagina, un gruppo di voti, un gruppo Facebook), salva quello che ha già letto e
+   * chiude il browser. Il 07/12 l'unico modo di fermarla era chiudere l'app a metà salvataggio.
+   * Ritorna false se non c'è niente da fermare.
+   */
+  stop(): boolean {
+    if (!this.running || !this.controller) return false;
+    if (!this.controller.signal.aborted) {
+      this.controller.abort();
+      this.broadcast({ type: 'log', line: '⏹ Mi fermo: finisco il pezzo in corso e salvo quello che ho già letto…' });
+      this.broadcast({ type: 'state', status: this.status() });
+    }
+    return true;
   }
 
   /** Iscrive un consumer SSE. Replaya il buffer corrente, poi riceve gli eventi live. Ritorna l'unsubscribe. */
@@ -72,13 +92,15 @@ export class RunManager {
    * Lancia `RunBusyError` se una run è già in corso. Non attende il completamento (fire-and-forget):
    * il chiamante risponde 202 col runId e osserva l'esito via SSE.
    */
-  start(channels: ChannelId[], exec: (log: LogFn) => Promise<RunSummary>): string {
+  start(channels: ChannelId[], exec: (log: LogFn, signal: AbortSignal) => Promise<RunSummary>): string {
     if (this.running) throw new RunBusyError(this.runId ?? 'unknown');
     const runId = `run_${Date.now().toString(36)}`;
+    const controller = new AbortController();
     this.running = true;
     this.runId = runId;
     this.channels = channels;
     this.startedAt = new Date().toISOString();
+    this.controller = controller;
     this.buffer = [];
     this.lastSummary = null;
     this.broadcast({ type: 'state', status: this.status() });
@@ -89,9 +111,10 @@ export class RunManager {
       this.runId = null;
       this.channels = [];
       this.startedAt = null;
+      this.controller = null;
     };
     let execution: Promise<RunSummary>;
-    try { execution = exec(log); }
+    try { execution = exec(log, controller.signal); }
     catch (e) { execution = Promise.reject(e); }
     execution
       .then((summary) => {

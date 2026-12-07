@@ -314,6 +314,8 @@ type LogFn = (msg: string) => void;
 export interface ScoreOptions {
   /** false quando la pipeline ha già aperto un task condiviso tra i canali. */
   resetPenalties?: boolean;
+  /** Scansione fermata: si finisce il gruppo in corso e si torna con i voti già dati. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -359,6 +361,7 @@ export async function scoreBatch(
     const out = new Map<string, ScoreResult>();
     const nChunks = Math.ceil(listings.length / CHUNK);
     for (let i = 0; i < listings.length; i += CHUNK) {
+      if (opts.signal?.aborted) break;
       const idx = Math.floor(i / CHUNK) + 1;
       const chunk = listings.slice(i, i + CHUNK);
       if (hasExplicitRoute('scoring')) {

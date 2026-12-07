@@ -95,9 +95,11 @@ export async function scrapeGroups(
   groups: FbGroup[],
   maxScroll: number,
   onError?: (message: string) => void,
+  signal?: AbortSignal,
 ): Promise<Listing[]> {
   const out: Listing[] = [];
   for (const g of groups) {
+    if (signal?.aborted) break; // scansione fermata: i gruppi già letti si tengono
     let page: Page;
     try {
       page = await ctx.newPage();

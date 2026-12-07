@@ -148,6 +148,7 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
       // i nuovi che arrivano all'AI, così il budget «tutto compreso» le conta (de Canal 31: 500 + 100).
       const targets = opts?.wantsDetail ? listings.filter((l) => opts.wantsDetail!(l)) : [];
       for (const l of targets) {
+        if (opts?.signal?.aborted) break; // le schede non lette le recupera la scansione dopo
         const costi = await readImmobiliareCosts(page, l.url).catch(() => null); // non letta: spese da chiedere
         if (costi) l.desc = [l.desc, costi].filter(Boolean).join('\n');
       }

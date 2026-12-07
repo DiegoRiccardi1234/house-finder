@@ -24,7 +24,7 @@ export function RunPanel({
   stream: ReturnType<typeof useRunStream>;
   onVediAnnunci: () => void;
 }) {
-  const { lines, running, summary, start, synchronized } = stream;
+  const { lines, running, summary, start, stop, stopping, synchronized } = stream;
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +96,20 @@ export function RunPanel({
             {running ? 'Scansione in corso' : 'Cerca adesso'}
           </Button>
 
+          {/* Fino alla 1.10.2 una scansione si fermava solo chiudendo l'app, anche a metà salvataggio. */}
+          {running && (
+            <>
+              <Button variant="secondary" onClick={() => void stop()} loading={stopping} disabled={stopping} className="w-full">
+                {stopping ? 'Mi sto fermando…' : 'Interrompi'}
+              </Button>
+              <p className="text-xs text-faint">
+                {stopping
+                  ? 'Finisco il pezzo in corso e salvo quello che ho già letto: può volerci un minuto.'
+                  : 'Interrompendo, quello che è già stato letto resta salvato. Il resto lo fa la prossima scansione.'}
+              </p>
+            </>
+          )}
+
           {!synchronized && <p role="status" className="text-xs text-muted">Sincronizzo lo stato della scansione…</p>}
 
           {/* Un pulsante spento senza spiegazione è indistinguibile da un pulsante rotto. */}
@@ -112,9 +126,11 @@ export function RunPanel({
       <div className="flex flex-col gap-4">
         {summary && !running && (
           <Alert
-            tone={summary.outcome === 'failed' ? 'danger' : summary.outcome === 'partial' ? 'warn' : summary.nuovi > 0 ? 'ok' : 'info'}
+            tone={summary.stopped ? 'info' : summary.outcome === 'failed' ? 'danger' : summary.outcome === 'partial' ? 'warn' : summary.nuovi > 0 ? 'ok' : 'info'}
             title={
-              summary.outcome === 'failed'
+              summary.stopped
+                ? `Ricerca fermata · ${summary.nuovi} annunci nuovi salvati`
+                : summary.outcome === 'failed'
                 ? 'Ricerca non riuscita'
                 : summary.outcome === 'partial'
                   ? `Ricerca parziale · ${summary.nuovi} annunci nuovi`
@@ -131,6 +147,7 @@ export function RunPanel({
             }
           >
             {summary.visti} annunci letti in totale su {summary.canali} canali.
+            {summary.stopped && ' Voti, minuti e schede che mancano li completa la prossima scansione.'}
             {summary.errors.length > 0 && (
               <ul className="mt-2 list-disc pl-4">
                 {summary.errors.map((message) => <li key={message}>{message}</li>)}

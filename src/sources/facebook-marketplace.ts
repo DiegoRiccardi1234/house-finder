@@ -31,9 +31,11 @@ export async function scrapeMarketplace(
   targets: FbMarketTarget[],
   maxScroll: number,
   onError?: (message: string) => void,
+  signal?: AbortSignal,
 ): Promise<Listing[]> {
   const out: Listing[] = [];
   for (const t of targets) {
+    if (signal?.aborted) break; // scansione fermata: le ricerche già lette si tengono
     let page: Page;
     try {
       page = await ctx.newPage();

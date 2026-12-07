@@ -326,6 +326,7 @@ export function useRunStream(onDone: () => void) {
   const [summary, setSummary] = useState<RunEsito | null>(null);
   const [synchronized, setSynchronized] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
@@ -339,7 +340,7 @@ export function useRunStream(onDone: () => void) {
       const errors = [...new Set(r.flatMap((x) => x.errors.map((message) => `${x.channel}: ${message}`)))];
       const outcome = value.outcome ?? (errors.length ? 'partial' : 'succeeded');
       setSummary({ nuovi: r.reduce((n, x) => n + (x.fresh ?? 0), 0),
-        visti: r.reduce((n, x) => n + (x.unique ?? 0), 0), canali: r.length, outcome, errors });
+        visti: r.reduce((n, x) => n + (x.unique ?? 0), 0), canali: r.length, outcome, errors, stopped: value.stopped === true });
       if (completedId !== value.runId) {
         completedId = value.runId;
         onDoneRef.current();
@@ -358,6 +359,7 @@ export function useRunStream(onDone: () => void) {
       if (ev.type === 'state') {
         setSynchronized(true);
         setRunning(ev.status.running);
+        setStopping(ev.status.running && ev.status.stopping === true);
         if (ev.status.running) {
           if (!awaitingSnapshot && runId !== ev.status.runId) setLines([]);
           runId = ev.status.runId;
@@ -368,13 +370,16 @@ export function useRunStream(onDone: () => void) {
       } else if (ev.type === 'log') setLines((l) => [...l.slice(-499), ev.line]);
       else if (ev.type === 'done') {
         setRunning(false);
+        setStopping(false);
         // Il riepilogo arrivava e finiva nel nulla: l'unica traccia di una ricerca era una riga
         // di log. Chi la lanciava non sapeva quanti annunci fossero arrivati, né dove guardarli.
         showSummary(ev.summary);
         const outcome = ev.summary.outcome ?? 'succeeded';
-        setLines((l) => [...l, outcome === 'succeeded' ? '✅ Ricerca conclusa.' : outcome === 'partial' ? '⚠️ Ricerca conclusa con problemi.' : '❌ Ricerca non riuscita.']);
+        setLines((l) => [...l, ev.summary.stopped ? '⏹ Ricerca fermata: quello che aveva letto è salvato.'
+          : outcome === 'succeeded' ? '✅ Ricerca conclusa.' : outcome === 'partial' ? '⚠️ Ricerca conclusa con problemi.' : '❌ Ricerca non riuscita.']);
       } else if (ev.type === 'error') {
         setRunning(false);
+        setStopping(false);
         setLines((l) => [...l, `❌ ERRORE: ${ev.message}`]);
         onDoneRef.current();
       }
@@ -424,5 +429,18 @@ export function useRunStream(onDone: () => void) {
     }
   }, []);
 
-  return { lines, running: running || starting, summary, start, add, synchronized };
+  /** Chiede lo stop. Lo stato «mi sto fermando» arriva dal server, così vale anche dopo un ricaricamento. */
+  const stop = useCallback(async () => {
+    setStopping(true);
+    try {
+      const r = await api.stopRun();
+      // 409 = era già finita: lo stato vero arriva dallo stream.
+      if (r.status !== 202 && r.status !== 409) setStopping(false);
+    } catch (e) {
+      setStopping(false);
+      setLines((l) => [...l, `❌ Il server non risponde: ${(e as Error).message}`]);
+    }
+  }, []);
+
+  return { lines, running: running || starting, summary, start, stop, stopping, add, synchronized };
 }

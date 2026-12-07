@@ -163,6 +163,9 @@ export const api = {
   startRun: (channels: string[]) =>
     fetch('/api/runs', { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ channels }) }),
 
+  /** Ferma la scansione in corso: salva quello che ha già letto e chiude. */
+  stopRun: () => fetch('/api/runs/stop', { method: 'POST', headers: jsonHeaders, body: '{}' }),
+
   // Content-Type application/json obbligatorio lato server (anti-CSRF): mandalo sempre.
   resetListings: () =>
     fetch('/api/listings/reset', { method: 'POST', headers: jsonHeaders, body: '{}' }).then((r) =>

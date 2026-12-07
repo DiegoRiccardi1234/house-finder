@@ -322,7 +322,7 @@ test('RunManager: due schede e riconnessione ricevono stato corrente, anche dent
   manager.subscribe((e) => {
     first.push(e);
     if (e.type === 'done') assert.deepEqual(manager.status(), {
-      running: false, runId: null, channels: [], startedAt: null, summary: e.summary,
+      running: false, runId: null, channels: [], startedAt: null, stopping: false, summary: e.summary,
     });
   });
   assert.deepEqual(first, [{ type: 'state', status: manager.status() }]);
@@ -347,6 +347,50 @@ test('RunManager: due schede e riconnessione ricevono stato corrente, anche dent
   manager.subscribe((e) => reconnected.push(e));
   assert.equal(reconnected.filter((e) => e.type === 'state').length, 1, 'nessuno stato vecchio nel replay');
   assert.deepEqual(reconnected.at(-1), { type: 'state', status: manager.status() });
+});
+
+test('RunManager.stop: segnale alla run in corso, stato «mi fermo», niente da fermare = false', async () => {
+  const manager = new RunManager();
+  assert.equal(manager.stop(), false, 'nessuna run');
+  let signal: AbortSignal | undefined;
+  let release: (s: RunSummary) => void = () => {};
+  const pending = new Promise<RunSummary>((r) => { release = r; });
+  manager.start(['subito'], (_log, s) => { signal = s; return pending; });
+  const events: SseEvent[] = [];
+  manager.subscribe((e) => events.push(e));
+  assert.equal(signal?.aborted, false);
+  assert.equal(manager.status().stopping, false);
+  assert.equal(manager.stop(), true);
+  assert.equal(manager.stop(), true, 'secondo clic: nessun errore, nessuna riga doppia');
+  assert.equal(signal?.aborted, true);
+  assert.equal(manager.status().stopping, true);
+  assert.equal(events.filter((e) => e.type === 'log' && /Mi fermo/.test(e.line)).length, 1);
+  assert.ok(events.some((e) => e.type === 'state' && e.status.stopping));
+  release({ runId: 'x', channels: ['subito'], results: [], startedAt: '', finishedAt: '', stopped: true });
+  await pending;
+  await new Promise((r) => setImmediate(r));
+  assert.equal(manager.status().stopping, false);
+  assert.equal(manager.stop(), false, 'finita: niente da fermare');
+});
+
+test('POST /api/runs/stop: 409 senza scansione; 202 e segnale alla pipeline durante', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'tc-stop-'));
+  try {
+    const store = await ListingStore.load(join(dir, 'listings.json'));
+    let signal: AbortSignal | undefined;
+    let release: (s: RunSummary) => void = () => {};
+    const pending = new Promise<RunSummary>((r) => (release = r));
+    const app = createApp({ store, profileConfigured: () => true, runPipeline: (_c, opts) => { signal = opts.signal; return pending; } });
+    assert.equal((await request(app).post('/api/runs/stop').send({})).status, 409);
+    assert.equal((await request(app).post('/api/runs').send({ channels: ['subito'] })).status, 202);
+    assert.equal(signal?.aborted, false);
+    const stop = await request(app).post('/api/runs/stop').send({});
+    assert.equal(stop.status, 202);
+    assert.equal(signal?.aborted, true);
+    assert.equal((await request(app).get('/api/runs/current')).body.stopping, true);
+    release({ runId: 'x', channels: ['subito'], results: [], startedAt: '', finishedAt: '', stopped: true });
+    await pending;
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('RunManager: errore anche sincrono termina la run e rimuove il riepilogo precedente', async () => {

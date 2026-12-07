@@ -41,6 +41,17 @@ test('paginate: un blocco dopo la prima pagina tiene quelle lette; sulla prima f
   assert.equal(describePages({ pages: 4, stop: 'known' }), 'pagine 1-4 (poi già viste)');
 });
 
+test('paginate: scansione fermata finisce la pagina in corso, non legge le altre e non vale come lettura a fondo', async () => {
+  const ctrl = new AbortController();
+  const r = await run({ maxPages: 6, signal: ctrl.signal }, async (n) => {
+    if (n === 2) ctrl.abort(); // fermata mentre legge la 2
+    return pages[n] ?? [];
+  });
+  assert.deepEqual(r, { ids: 'abcd', report: { pages: 2, stop: 'stopped' } });
+  assert.equal(readToDepth(r.report), false, 'la prossima scansione la rilegge a fondo');
+  assert.equal(describePages(r.report), 'pagine 1-2 (scansione fermata)');
+});
+
 test('URL di pagina e filtro locali: quelli misurati dal vivo il 06/12', () => {
   const p = { id: 'b', city: 'torino', label: 'Torino · bilocale', maxPrice: 748, minRooms: 2, maxRooms: 2 };
   assert.equal(idealista.pageUrl(p, 1), 'https://www.idealista.it/affitto-case/torino-torino/con-prezzo_748,bilocali-2/?ordine=pubblicazione-desc');

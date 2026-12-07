@@ -40,7 +40,7 @@ import { connectionConfig, hasExplicitRoute } from '../ai/connections.js';
 
 type RunPipelineFn = (
   channels: ChannelId[],
-  opts: { store: ListingStore; log?: LogFn; score?: boolean },
+  opts: { store: ListingStore; log?: LogFn; score?: boolean; signal?: AbortSignal },
 ) => Promise<RunSummary>;
 
 export interface AppDeps {
@@ -524,12 +524,18 @@ export function createApp(deps: AppDeps): Express {
     }
     const channels = parsed.data.channels as ChannelId[];
     try {
-      const runId = runManager.start(channels, (log) => thenPendingRules(runPipeline(channels, { store, log })));
+      const runId = runManager.start(channels, (log, signal) => thenPendingRules(runPipeline(channels, { store, log, signal })));
       res.status(202).json({ runId });
     } catch (e) {
       if (e instanceof RunBusyError) return res.status(409).json({ error: 'run in corso', runId: e.runId });
       throw e;
     }
+  });
+
+  // Ferma la scansione in corso: salva quello che ha già letto e chiude (vedi `RunManager.stop`).
+  app.post('/api/runs/stop', (_req, res) => {
+    if (!runManager.stop()) return res.status(409).json({ error: 'Nessuna scansione in corso.', code: 'NO_RUN' });
+    res.status(202).json({ stopping: true });
   });
 
   app.get('/api/runs/current', (_req, res) => {

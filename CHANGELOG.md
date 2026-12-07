@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.3] - 2026-12-07
+
+### Added
+
+- "Interrompi" button on the search screen while a scan runs. The scan finishes the piece it is on
+  (a results page, a group of AI scores, a Facebook group, one address), saves everything already
+  read and closes the browser; scores, minutes and listing pages it did not reach are done by the
+  next scan. Before, the only way to stop a scan was closing the app, even in the middle of a save.
+  Also available as `POST /api/runs/stop`; `GET /api/runs/current` reports `stopping`.
+
+### Changed
+
+- Listings with street and house number in the title ("Monolocale in Via Saluzzo, 1, San Salvario")
+  are located before the AI vote, so the area rule can dismiss them without spending a score. On the
+  first full Idealista read, whose results carry no coordinates, 153 of the 189 listings dismissed for
+  the area went through the AI first. Without a house number nothing changes: a long street would give
+  a point anywhere along it. Homes outside the drawn area are still measured on foot and by transit
+  and come back to the list, with a score, when they are close enough.
+
 ## [1.10.2] - 2026-12-07
 
 ### Changed

@@ -130,6 +130,7 @@ export async function describePhotos(
   listings: Listing[],
   log: (m: string) => void = () => {},
   cached: Map<string, string> = new Map(),
+  signal?: AbortSignal,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (!visionConfigured()) return out;
@@ -150,6 +151,7 @@ export async function describePhotos(
   const excluded = new Set<string>();
   const errors = new Map<string, number>();
   for (let i = 0; i < withPhoto.length; i += CONCURRENCY) {
+    if (signal?.aborted) break; // scansione fermata: le foto già descritte restano
     const chunk = withPhoto.slice(i, i + CONCURRENCY);
     const results = await Promise.all(
       chunk.map(async (l) => {

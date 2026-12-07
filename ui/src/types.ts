@@ -397,6 +397,8 @@ export interface RunSummary {
   runId: string;
   channels: string[];
   outcome?: 'succeeded' | 'partial' | 'failed';
+  /** Fermata da chi la guardava: il letto è salvato, il resto lo fa la scansione dopo. */
+  stopped?: boolean;
   results: Array<{ channel: string; collected: number; unique: number; fresh: number; errors: string[]; persisted?: boolean; outcome?: 'succeeded' | 'partial' | 'failed' }>;
 }
 
@@ -407,6 +409,7 @@ export interface RunEsito {
   canali: number;
   outcome: 'succeeded' | 'partial' | 'failed';
   errors: string[];
+  stopped: boolean;
 }
 
 export type SseEvent =
@@ -420,6 +423,8 @@ export interface RunStatus {
   runId: string | null;
   channels: string[];
   startedAt: string | null;
+  /** Chiesto lo stop: sta finendo il pezzo in corso e salvando. Assente sui server vecchi. */
+  stopping?: boolean;
   summary: RunSummary | null;
 }
 
