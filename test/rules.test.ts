@@ -286,17 +286,21 @@ test('area: una via precisa entro 300 m dal bordo resta, oltre si scarta con la 
   assert.match(v!.reason, /a 1,1 km dal bordo/);
 });
 
-test('solo studenti: voto basso scartato, voto alto «da chiedere»', () => {
-  const basso = rec({ ai: { score: 40, verdict: '', pros: [], cons: [], worthVisit: false } }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });
-  const alto = rec({ ai: { score: 80, verdict: '', pros: [], cons: [], worthVisit: true } }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });
-  const forse = rec({}, { conflitto_inquilino: 'forse' });
-  const r = applyRules([basso, alto, forse], profile(), NOW);
-  assert.deepEqual(r, { dismissed: 1, restored: 0, ask: 1 });
-  assert.equal(basso.status, 'dismissed');
+test('esclusione esplicita («solo studenti») scartata con qualunque voto; vincolo ambiguo con voto alto «da chiedere» (09/12)', () => {
+  const ai = (score: number) => ({ score, verdict: '', pros: [], cons: [], worthVisit: score >= 70 });
+  const basso = rec({ ai: ai(40) }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });
+  const alto = rec({ ai: ai(86) }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });
+  const forseAlto = rec({ ai: ai(80) }, { conflitto_inquilino: 'forse', motivo_conflitto: 'preferibilmente studenti' });
+  const forseBasso = rec({ ai: ai(40) }, { conflitto_inquilino: 'forse', motivo_conflitto: 'preferibilmente studenti' });
+  const r = applyRules([basso, alto, forseAlto, forseBasso], profile(), NOW);
+  assert.deepEqual(r, { dismissed: 2, restored: 0, ask: 1 });
   assert.deepEqual(basso.auto, { rule: 'inquilino', reason: 'solo studenti', at: NOW });
-  assert.equal(alto.status, 'new');
-  assert.deepEqual(alto.askOwner, { reason: 'solo studenti' });
-  assert.equal(forse.status, 'new');
+  assert.equal(alto.status, 'dismissed');
+  assert.equal(alto.askOwner, undefined);
+  assert.equal(forseAlto.status, 'new');
+  assert.deepEqual(forseAlto.askOwner, { reason: 'preferibilmente studenti' });
+  assert.equal(forseBasso.status, 'new');
+  assert.equal(forseBasso.askOwner, undefined);
 });
 
 test('motivo del conflitto senza esito (archivio 1.9.0) vale come conflitto; «no» esplicito no', () => {

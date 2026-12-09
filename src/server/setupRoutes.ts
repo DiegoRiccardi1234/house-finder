@@ -67,7 +67,10 @@ function slug(s: string): string {
     .slice(0, 60);
 }
 
-export function createSetupRouter(jobs: JobManager, onProfileSaved?: (p: Profile) => Promise<unknown>): Router {
+export function createSetupRouter(
+  jobs: JobManager,
+  onProfileSaved?: (p: Profile, o: { criteriaChanged: boolean }) => Promise<unknown>,
+): Router {
   const r = Router();
 
   const requireJson = (req: Request, res: Response): boolean => {
@@ -289,13 +292,16 @@ export function createSetupRouter(jobs: JobManager, onProfileSaved?: (p: Profile
       ...(extra.ingresso ? { ingresso: extra.ingresso } : {}),
     };
 
+    // I criteri che l'AI legge prima e dopo: se cambiano, la lista si rivota (`markCriteriaChanged`).
+    const criteriaBefore = renderCriteria(loadProfile());
     await saveProfile(profile);
     invalidateProfile();
+    const criteriaChanged = renderCriteria(profile) !== criteriaBefore;
     // Le regole dipendono dal profilo: un tetto più alto o un'area più larga rimette in lista
     // quello che prima era fuori, senza aspettare la prossima scansione.
     // `null` = scansione in corso: le regole le applica lei alla fine, e la UI non deve dire
     // «ricontrollati» quando non è ancora vero.
-    const applied = await onProfileSaved?.(profile).catch(() => null);
+    const applied = await onProfileSaved?.(profile, { criteriaChanged }).catch(() => null);
     res.json({
       rulesApplied: applied != null,
       profile,

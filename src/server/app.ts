@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { ListingStore } from '../core/store.js';
 import { writeFileAtomic } from '../core/atomic.js';
-import { runAddListing, runPipeline as realRunPipeline, type ChannelId, type LogFn, type RunSummary } from '../core/pipeline.js';
+import { markCriteriaChanged, runAddListing, runPipeline as realRunPipeline, type ChannelId, type LogFn, type RunSummary } from '../core/pipeline.js';
 import { identifyListingUrl } from '../sources/single.js';
 import { configured as aiConfigured } from '../ai/score.js';
 import { isResidential } from '../core/match.js';
@@ -24,7 +24,7 @@ import { createAssistRouter } from './assistRoutes.js';
 import { JobManager } from './jobs.js';
 import { browsersInstalled } from './browsers.js';
 import { mailConfigured } from '../config/mail.js';
-import { profileConfigured, invalidateProfile, loadProfile } from '../config/profile.js';
+import { profileConfigured, invalidateProfile, loadProfile, type Profile } from '../config/profile.js';
 import { applyRules } from '../core/rules.js';
 import { searchPlaces } from '../core/geocode.js';
 import { queryListings } from './listingQuery.js';
@@ -280,13 +280,31 @@ export function createApp(deps: AppDeps): Express {
     }
     return store.mutateAndSave(() => applyRules(store.all(), profile, new Date().toISOString()));
   };
+  // Criteri dell'AI cambiati a scansione in corso: la lista si segna da rivotare a fine scansione.
+  let criteriaPending = false;
   const thenPendingRules = <T>(work: Promise<T>): Promise<T> => work.finally(async () => {
-    if (!rulesPending) return;
-    rulesPending = false;
-    await store.mutateAndSave(() => applyRules(store.all(), loadProfile(), new Date().toISOString()))
-      .catch((e) => console.warn(`[regole] non riapplicate a fine scansione: ${(e as Error).message}`));
+    if (rulesPending) {
+      rulesPending = false;
+      await store.mutateAndSave(() => applyRules(store.all(), loadProfile(), new Date().toISOString()))
+        .catch((e) => console.warn(`[regole] non riapplicate a fine scansione: ${(e as Error).message}`));
+    }
+    if (criteriaPending) {
+      criteriaPending = false;
+      await store.mutateAndSave(() => markCriteriaChanged(store.all()))
+        .catch((e) => console.warn(`[criteri] lista non segnata da rivotare: ${(e as Error).message}`));
+    }
   });
-  app.use('/api', createSetupRouter(jobs, reapplyRules));
+  // Profilo salvato: regole subito; se cambiano i criteri che l'AI legge, la lista si rivota alla
+  // scansione dopo (prima dalla 1.10.7 il voto restava quello dei criteri vecchi).
+  const onProfileSaved = async (profile: Profile, o: { criteriaChanged: boolean }) => {
+    const applied = await reapplyRules(profile);
+    if (o.criteriaChanged) {
+      if (runManager.isRunning || agent.service.isApplying) criteriaPending = true;
+      else await store.mutateAndSave(() => markCriteriaChanged(store.all()));
+    }
+    return applied;
+  };
+  app.use('/api', createSetupRouter(jobs, onProfileSaved));
 
   /** «Riapplica regole»: rimette in lista o scarta in base al profilo attuale. Non usa l'AI. */
   app.post('/api/listings/rules', wrap(async (req, res) => {

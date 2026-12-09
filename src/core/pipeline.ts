@@ -1018,7 +1018,7 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
     }
     const now = knownContact(r.listing);
     const contactChanged = now != null && r.scoredContact !== now;
-    if (!contactChanged && !walkChanged(r) && !transitChanged(r) && !r.textChanged) continue;
+    if (!contactChanged && !walkChanged(r) && !transitChanged(r) && !r.textChanged && !r.criteriaChanged) continue;
     out.push(r);
   }
   // Mai valutati ma in lista: scartati per l'area prima del voto e rimessi dai minuti a piedi o coi
@@ -1031,13 +1031,30 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
   ];
 }
 
+/**
+ * I criteri che l'AI legge sono cambiati (profilo salvato): gli annunci in lista già votati si
+ * rivotano una volta alla scansione dopo. Il 09/12 Diego ha aggiunto «monolocale solo se diviso» e
+ * i 79 monolocali in lista tenevano il voto dato coi criteri vecchi. Ritorna quanti ne ha segnati.
+ */
+export function markCriteriaChanged(records: Iterable<StoredListing>): number {
+  let n = 0;
+  for (const r of records) {
+    if (r.status === 'dismissed' || !r.ai) continue;
+    r.criteriaChanged = true;
+    n++;
+  }
+  return n;
+}
+
 /** Rifà il voto di `rescoreTargets`. Ritorna quanti ne ha rifatti. Non lancia. */
 export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: AbortSignal): Promise<number> {
   const targets = rescoreTargets(store.all());
   if (!targets.length || !aiConfigured()) return 0;
   const fresh = targets.filter((r) => !r.ai).length;
   const texts = targets.filter((r) => r.ai && r.textChanged).length;
-  if (targets.length > fresh) log(`[rivaluto] ${targets.length - fresh} annunci: chi pubblica, i minuti a piedi o coi mezzi o il testo sono cambiati dopo il voto${texts ? ` (testo: ${texts})` : ''}`);
+  const criteria = targets.filter((r) => r.ai && r.criteriaChanged).length;
+  const why = [texts ? `testo: ${texts}` : '', criteria ? `criteri: ${criteria}` : ''].filter(Boolean).join(', ');
+  if (targets.length > fresh) log(`[rivaluto] ${targets.length - fresh} annunci: chi pubblica, i minuti a piedi o coi mezzi, il testo o i tuoi criteri sono cambiati dopo il voto${why ? ` (${why})` : ''}`);
   if (fresh) log(`[rivaluto] ${fresh} annunci in lista ancora senza voto (rimessi dai minuti a piedi o coi mezzi)`);
   const byUrl = recordsByUrl(store.all());
   try {
@@ -1053,6 +1070,7 @@ export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: A
       r.scoredWalkMin = r.walk?.min ?? null;
       r.scoredTransitMin = r.transit?.min ?? null;
       delete r.textChanged;
+      delete r.criteriaChanged;
       done++;
       log(`[rivaluto] ${r.listing.title.slice(0, 50)}: ${before ?? '-'} → ${res.ai.score}`);
     }

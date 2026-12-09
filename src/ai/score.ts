@@ -74,6 +74,7 @@ const SYSTEM = [
   '',
   'CONFLITTO INQUILINO — confronta i vincoli dell’annuncio con CHI CERCA CASA nei criteri:',
   '- "si": l’annuncio esclude chi cerca in modo esplicito (es. "solo studenti" e chi cerca lavora; "solo ragazze" e chi cerca è uomo; "no animali" e ha animali).',
+  '- Il "contratto per studenti" (transitorio per studenti universitari) si firma solo con uno studente iscritto: se chi cerca non studia → "si", motivo "contratto per studenti".',
   '- "forse": vincolo ambiguo o indiretto (es. "preferibilmente studenti", "ideale per Erasmus").',
   '- "no": nessun vincolo che lo escluda. "Studenti o lavoratori", "ideale per studenti" detto come pregio, "solo referenziati" → "no".',
   '- Se CHI CERCA CASA non c’è nei criteri → sempre "no".',

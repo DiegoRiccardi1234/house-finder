@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.7] - 2026-12-09
+
+### Changed
+
+- A listing that explicitly excludes the person searching ("students only" for a worker, "women only",
+  "no pets" with a pet) is now dismissed whatever its score: there is nothing to ask. Before, with a
+  score above the threshold it stayed in the list as "to ask". "To ask" is now for ambiguous terms
+  ("students preferred") on a good listing.
+- The AI treats a "student contract" (transitional contract for university students) as excluding
+  anyone who does not study: by law it is signed only with an enrolled student.
+
+### Added
+
+- Changing the search criteria the AI reads (requirements, who is searching, budget) re-scores the
+  listings already in the list once, at the next scan. Before, they kept the score given under the old
+  criteria and only new listings followed the change.
+
 ## [1.10.6] - 2026-12-09
 
 ### Fixed

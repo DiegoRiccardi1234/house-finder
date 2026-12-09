@@ -415,11 +415,11 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     let ask: { reason: string } | null = null;
     // Annunci valutati prima della 1.9.1: motivo scritto ma esito perso dallo schema → conflitto.
     const conflict = rec.fields?.conflitto_inquilino ?? (rec.fields?.motivo_conflitto?.trim() ? 'si' : null);
-    if (!v && p.tenant && conflict === 'si') {
-      const reason = conflictReason(rec);
-      if ((rec.ai?.score ?? 0) >= threshold) ask = { reason };
-      else v = { rule: 'inquilino', reason };
-    }
+    // Esclusione esplicita («solo studenti» e chi cerca lavora): scartato, con qualunque voto. Non ha
+    // senso chiamare per chiedere (Diego, 09/12: prima con voto ≥ soglia restava «Da chiedere»).
+    // Vincolo ambiguo («preferibilmente studenti») con un voto buono: «Da chiedere».
+    if (!v && p.tenant && conflict === 'si') v = { rule: 'inquilino', reason: conflictReason(rec) };
+    else if (!v && p.tenant && conflict === 'forse' && (rec.ai?.score ?? 0) >= threshold) ask = { reason: conflictReason(rec) };
     decided.set(rec, { v, ask });
   }
 

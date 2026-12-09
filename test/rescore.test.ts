@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { forAi, rescoreTargets } from '../src/core/pipeline.js';
+import { forAi, markCriteriaChanged, rescoreTargets } from '../src/core/pipeline.js';
 import type { StoredListing } from '../src/core/store.js';
 
 const ai = (score: number) => ({ score, verdict: 'v', pros: [], cons: [], worthVisit: true });
@@ -124,4 +124,11 @@ test('forAi: testo proprio corto, la copia prende tutto lo spazio che resta (via
   const desc = forAi(own, null, null, null, [copy]).desc!;
   assert.match(desc, /Libero da Gennaio 2027\.$/);
   assert.ok(desc.length <= 3000);
+});
+
+test('criteri cambiati: gli annunci in lista già votati si rivotano una volta, gli scartati no (09/12)', () => {
+  const list = [rec('a'), rec('b'), rec('scartato', { status: 'dismissed' }), rec('senzavoto', { ai: null })];
+  assert.equal(markCriteriaChanged(list), 2);
+  assert.deepEqual(list.filter((r) => r.criteriaChanged).map((r) => r.key), ['a', 'b']);
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['a', 'b', 'senzavoto']);
 });

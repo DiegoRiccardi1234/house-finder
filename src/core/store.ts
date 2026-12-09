@@ -78,6 +78,11 @@ export interface StoredListing {
    * copia doppione su un altro portale): il voto si rifà una volta, poi il segno sparisce. 1.10.4.
    */
   textChanged?: boolean;
+  /**
+   * I criteri che l'AI legge (`criteria.md`) sono cambiati dopo il voto: chi cerca, i requisiti, il
+   * budget. Il voto si rifà una volta, poi il segno sparisce. 1.10.7.
+   */
+  criteriaChanged?: boolean;
 }
 
 export interface AutoDecision {
@@ -217,6 +222,7 @@ export class ListingStore {
     if (prev?.transitNone) rec.transitNone = prev.transitNone;
     // Un voto dato adesso ha letto il testo di adesso: il segno «testo cambiato» non serve più.
     if (prev?.textChanged && !patch.ai) rec.textChanged = true;
+    if (prev?.criteriaChanged && !patch.ai) rec.criteriaChanged = true;
     if (patch.scoredContact !== undefined) rec.scoredContact = patch.scoredContact;
     else if (prev && 'scoredContact' in prev) rec.scoredContact = prev.scoredContact;
     // I minuti a piedi restano: senza, ogni scansione li ricalcolava (dalla cache, ma per niente).
