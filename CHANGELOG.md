@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-09
+
+### Added
+- A second look at the photos for the houses that score high (60 and up by default): the AI sees up to
+  5 photos and the floor plan in one request, then the house is scored again with what it saw. A
+  shower in the kitchen or an open space sold as a two-room flat now shows up even when the cover
+  photo hides it. Profile setting: from which score, and how many photos (0 turns it off).
+- Photos and floor plans from the portals: Subito from the results list, Immobiliare and Idealista
+  from the listing page the app already opens. Pages read before this version are opened once more,
+  only for the houses in the list.
+- The listing card shows the extra photos and the floor plan with arrows, and says when the score
+  changed after the AI looked at them.
+- The portal's own "furnished" and floor boxes count for the requirements before the AI: a house the
+  portal marks as not furnished, or in a basement, is dismissed without an AI call. Text and box in
+  disagreement keep the house.
+
+### Changed
+- Every house that reaches the AI has its cover photo described; before, only the first 30 per scan.
+
 ## [1.11.0] - 2026-12-09
 
 ### Added

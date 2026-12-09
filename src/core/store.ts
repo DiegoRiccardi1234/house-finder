@@ -9,6 +9,20 @@ import type { TransitInfo } from './transit.js';
 export type ListingStatus = 'new' | 'favorite' | 'dismissed' | 'contacted';
 
 /** Record persistito per ogni annuncio: contenuto + voto AI + stato utente. */
+export interface GalleryReview {
+  at: string;
+  sig: string;
+  /** Quante foto e quante planimetrie ha visto l'AI. */
+  photos: number;
+  plans: number;
+  /** Cosa ha visto, in poche righe: entra nel voto al posto della descrizione della sola copertina. */
+  summary: string;
+  /** Il voto prima di questa occhiata, per mostrare di quanto è cambiato. */
+  scoreBefore?: number | null;
+  /** Le planimetrie copiate in locale (`/thumbs/…`, sono anche in `photos`): la scheda le segna. */
+  planimetrie?: string[];
+}
+
 export interface StoredListing {
   key: string; // dedupKey (source:id)
   listing: Listing;
@@ -65,6 +79,11 @@ export interface StoredListing {
   transit?: TransitInfo | null;
   /** La coppia (`transitKey`) per cui Transitous ha risposto «nessun percorso»: non si richiede. */
   transitNone?: string;
+  /**
+   * La seconda occhiata dell'AI alle foto (fino a `fotoExtra.max`) e alle planimetrie, data solo alle
+   * case col voto alto (`core/gallery.ts`). `sig` = quali foto ha visto: se il portale le cambia, si rifà.
+   */
+  gallery?: GalleryReview | null;
   /** Cosa l'annuncio non dice e serve ai requisiti (`core/requirements.ts`): da chiedere. Rifatto dalle regole. */
   daChiedere?: string[];
   /** Km fuori dall'area disegnata, quando resta visibile perché vicina a piedi o coi mezzi. */
@@ -125,7 +144,17 @@ function mergeListing(prev: Listing | undefined, next: Listing): Listing {
     geo: keep(next.geo, prev.geo),
     // La card di Idealista non dice chi pubblica se non c'è il logo: lo sa la pagina letta prima.
     advertiser: keep(next.advertiser, prev.advertiser),
+    // Foto, planimetrie e scheda di Immobiliare e Idealista vengono dalla pagina, letta una volta:
+    // l'elenco della scansione dopo non le ha, e non devono sparire.
+    ...keepList('photoUrls', next, prev),
+    ...keepList('floorplanUrls', next, prev),
+    ...(next.facts || prev.facts ? { facts: { ...prev.facts, ...next.facts } } : {}),
   };
+}
+
+function keepList(k: 'photoUrls' | 'floorplanUrls', next: Listing, prev: Listing): Partial<Listing> {
+  const v = next[k]?.length ? next[k] : prev[k];
+  return v?.length ? { [k]: v } : {};
 }
 
 /** Chiavi che inquinerebbero Object.prototype se usate come indice (input da URL /:key). */
@@ -222,6 +251,7 @@ export class ListingStore {
     if (prev?.cost) rec.cost = prev.cost;
     if (prev?.transit) rec.transit = prev.transit;
     if (prev?.transitNone) rec.transitNone = prev.transitNone;
+    if (prev?.gallery) rec.gallery = prev.gallery;
     // Un voto dato adesso ha letto il testo di adesso: il segno «testo cambiato» non serve più.
     if (prev?.textChanged && !patch.ai) rec.textChanged = true;
     if (prev?.criteriaChanged && !patch.ai) rec.criteriaChanged = true;

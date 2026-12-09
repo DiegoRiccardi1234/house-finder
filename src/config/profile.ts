@@ -93,6 +93,27 @@ export interface Profile {
   votoMinimo?: number | null;
   /** Condizioni della casa che l'app applica da sola (vedi `core/requirements.ts`). */
   requisiti?: Requisiti | null;
+  /**
+   * La seconda occhiata alle foto (vedi `core/gallery.ts`): dalle case con voto da `soglia` in su l'AI
+   * guarda fino a `max` foto più le planimetrie e rifà il voto. Assente = `FOTO_EXTRA` (60, 5).
+   */
+  fotoExtra?: FotoExtra | null;
+}
+
+export interface FotoExtra {
+  soglia: number;
+  max: number;
+}
+
+/** Per tutti, se il profilo non dice altro: 5 foto e la planimetria dalle case da 60 in su. */
+export const FOTO_EXTRA: FotoExtra = { soglia: 60, max: 5 };
+
+export function cleanFotoExtra(v: unknown): FotoExtra | null {
+  const f = v as Partial<FotoExtra> | null;
+  const soglia = num(f?.soglia, 0, 100);
+  const max = num(f?.max, 0, 12);
+  if (!f || soglia == null || max == null) return null;
+  return { soglia, max };
 }
 
 /**
@@ -254,6 +275,8 @@ export function normalizeProfile(saved: Partial<Profile>): Profile {
   if (votoMinimo != null) out.votoMinimo = votoMinimo;
   const requisiti = cleanRequisiti(saved.requisiti);
   if (requisiti) out.requisiti = requisiti;
+  const fotoExtra = cleanFotoExtra(saved.fotoExtra);
+  if (fotoExtra) out.fotoExtra = fotoExtra;
   return out;
 }
 

@@ -110,6 +110,9 @@ const SYSTEM = [
   '',
   'FOTO: se la riga "FOTO" dice "NON È UNA FOTO REALE" (disegno, render, immagine generata), l’annuncio non mostra',
   'la casa vera: non dedurre stato o arredi da quell’immagine, mettilo nei cons ("foto non reali, verificare") e abbassa lo score.',
+  'Se la riga "FOTO" inizia con "(N foto" l’app ha guardato più foto e la planimetria: vale più del testo su cucina, bagno, open space e',
+  'stato. Un difetto visto lì (doccia in cucina, open space che il testo chiama bilocale, muffa) va nei cons e pesa sul voto come',
+  'se fosse scritto.',
   '',
   'Dai anche: verdict (una riga), pros (max 3), cons (max 3), worthVisit (true/false).',
 ].join('\n');

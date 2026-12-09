@@ -95,7 +95,7 @@ export function mapCards(raw: RawCard[]): Listing[] {
 }
 
 /** Testo completo dalla pagina dettaglio (descrizione + scheda) e chi pubblica. Best-effort. */
-export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: string | null; advertiser: Listing['advertiser'] }> {
+export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: string | null; advertiser: Listing['advertiser']; media: IdealistaMedia }> {
   const page = await ctx.newPage();
   try {
     const res = await gotoResilient(page, url);
@@ -118,15 +118,45 @@ export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ t
       const tags = Array.from(document.querySelectorAll('.detail-info-tags .tag'))
         .map((t) => (t as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
         .filter(Boolean);
-      return { desc, feats, professional, name, costs, tags };
+      // La galleria completa, planimetrie comprese (`isPlan`): verificato dal vivo il 09/12.
+      const pics = ((window as unknown as { adMultimediasInfo?: { fullScreenGalleryPics?: unknown[] } }).adMultimediasInfo?.fullScreenGalleryPics ?? [])
+        .map((x) => x as { isPlan?: boolean; imageDataService?: string; src?: string })
+        .map((x) => ({ plan: x.isPlan === true, url: x.imageDataService || x.src || '' }))
+        .filter((x) => x.url.startsWith('https://'));
+      return { desc, feats, professional, name, costs, tags, pics };
     });
     const text = idealistaDetailText(detail);
     // Prima i dati, poi il codice (come Immobiliare, che risponde 403 con l'annuncio completo).
     if (!text) await assertListingPage(page, 'idealista', res); // tolto → GoneError, altri errori col codice HTTP
-    return { text, advertiser: idealistaAdvertiser(detail.professional, detail.name) };
+    return { text, advertiser: idealistaAdvertiser(detail.professional, detail.name), media: idealistaMedia(detail.pics, detail.feats) };
   } finally {
     await page.close();
   }
+}
+
+export type IdealistaMedia = Pick<Listing, 'photoUrls' | 'floorplanUrls' | 'facts'>;
+
+/** Foto, planimetrie e arredamento dalla pagina. Solo le etichette chiare diventano un dato. */
+export function idealistaMedia(pics: Array<{ plan: boolean; url: string }>, feats: string[]): IdealistaMedia {
+  const out: IdealistaMedia = {};
+  const photos = pics.filter((p) => !p.plan).map((p) => p.url);
+  const plans = pics.filter((p) => p.plan).map((p) => p.url);
+  if (photos.length) out.photoUrls = photos;
+  if (plans.length) out.floorplanUrls = plans;
+  const labels = feats.map((f) => f.trim().toLowerCase());
+  const arredato = labels.some((l) => /^parzialmente arredat/.test(l)) ? 'parziale'
+    : labels.some((l) => /^non arredat/.test(l)) ? 'no'
+    : labels.some((l) => /^arredat/.test(l)) ? 'sì' : undefined;
+  if (arredato) out.facts = { arredato };
+  return out;
+}
+
+/** Copia foto, planimetrie e scheda della pagina nell'annuncio. */
+export function applyIdealistaMedia(l: Listing, m: IdealistaMedia): void {
+  if (m.photoUrls) l.photoUrls = m.photoUrls;
+  if (m.floorplanUrls) l.floorplanUrls = m.floorplanUrls;
+  if (m.facts) l.facts = { ...l.facts, ...m.facts };
+  l.mediaRead = true;
 }
 
 /**
@@ -212,6 +242,7 @@ export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string 
       if (full?.text) {
         l.desc = full.text;
         l.detailRead = true;
+        applyIdealistaMedia(l, full.media);
       }
       if (full?.advertiser) l.advertiser = full.advertiser;
     }

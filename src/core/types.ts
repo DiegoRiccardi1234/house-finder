@@ -43,6 +43,28 @@ export interface Listing {
    * riapre. Dalla 1.10.4: prima Immobiliare dava all'AI solo il riassunto dell'elenco (~110 caratteri).
    */
   detailRead?: boolean;
+  /**
+   * Le foto della casa in grande, copertina compresa, come le dà il portale (Subito nell'elenco,
+   * Immobiliare e Idealista nella pagina dell'annuncio). Servono alla seconda occhiata dell'AI
+   * (`ai/vision.ts` `reviewGallery`) sulle case col voto alto. Assente = il portale non le ha date.
+   */
+  photoUrls?: string[];
+  /** Le planimetrie, quando il portale le tiene separate dalle foto (Immobiliare, Idealista). */
+  floorplanUrls?: string[];
+  /** La pagina è stata letta anche per foto e planimetrie (1.12.0): le case lette prima si riaprono una volta. */
+  mediaRead?: boolean;
+  /**
+   * Dati della scheda del portale, solo quelli scritti: una casella vuota non vuol dire «no».
+   * Servono ai requisiti prima del voto (`core/requirements.ts`): una casa che si dichiara
+   * «non arredata» non costa una chiamata all'AI.
+   */
+  facts?: ListingFacts;
+}
+
+export interface ListingFacts {
+  arredato?: 'sì' | 'parziale' | 'no';
+  /** Il piano come lo scrive il portale («2», «Seminterrato», «4°, con ascensore»). */
+  piano?: string;
 }
 
 /**

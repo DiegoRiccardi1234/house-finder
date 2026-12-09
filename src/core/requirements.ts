@@ -28,12 +28,17 @@ export function checkRequirements(rec: StoredListing, req: Requisiti | null | un
   const out: RequirementCheck = { violation: null, daChiedere: [] };
   if (!req) return out;
   const f = rec.fields;
+  // Testo letto dall'AI e scheda del portale: si scarta solo se nessuno dei due dice altro. Prima
+  // del voto c'è solo la scheda (`facts`), e una casa dichiarata «non arredata» non costa l'AI.
+  const facts = rec.listing.facts;
+  const arredo: string[] = [f?.arredato, facts?.arredato].filter((v) => !!v) as string[];
   if (req.arredato === 'obbligatorio') {
-    if (f?.arredato === 'no') out.violation = 'non arredata: la vuoi arredata';
-    else if (f && f.arredato == null) out.daChiedere.push('arredamento');
+    if (arredo.length && arredo.every((v) => v === 'no')) out.violation = 'non arredata: la vuoi arredata';
+    else if (f && !arredo.length) out.daChiedere.push('arredamento');
   }
-  if (!out.violation && req.escludiSeminterrato && isBasement(f?.piano)) {
-    out.violation = `piano ${f!.piano!.trim()}: niente seminterrati`;
+  const piano = f?.piano?.trim() || facts?.piano?.trim() || null;
+  if (!out.violation && req.escludiSeminterrato && isBasement(piano)) {
+    out.violation = `piano ${piano}: niente seminterrati`;
   }
   return out;
 }

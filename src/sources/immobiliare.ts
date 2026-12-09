@@ -74,7 +74,17 @@ export function mapResult(r: ImmResult): Listing | null {
     desc: buildDesc(prop),
     geo: immGeo(prop?.location),
     advertiser: immAdvertiser(re.advertiser),
+    ...immListFacts(prop),
   };
+}
+
+/** «Arredato», «Non arredato», «Parzialmente arredato» fra le etichette dell'elenco. */
+export function immListFacts(prop: ImmProperty | undefined): Pick<Listing, 'facts'> {
+  const labels = (prop?.featureList ?? []).map((f) => f.label?.trim().toLowerCase() ?? '');
+  const arredato = labels.some((l) => /^parzialmente arredat/.test(l)) ? 'parziale'
+    : labels.some((l) => /^non arredat/.test(l)) ? 'no'
+    : labels.some((l) => /^arredat/.test(l)) ? 'sì' : undefined;
+  return arredato ? { facts: { arredato } } : {};
 }
 
 /**
@@ -149,7 +159,7 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
       const targets = opts?.wantsDetail ? listings.filter((l) => opts.wantsDetail!(l)) : [];
       for (const l of targets) {
         if (opts?.signal?.aborted) break; // le schede non lette le recupera la scansione dopo
-        const text = await readImmobiliareDetail(page, l.url, l.desc).catch(() => null); // non letta: alla prossima
+        const text = await readImmobiliareDetail(page, l.url, l.desc, l).catch(() => null); // non letta: alla prossima
         if (text) {
           l.desc = text;
           l.detailRead = true;
@@ -163,6 +173,25 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
 };
 
 type ImmDetailEstate = { contractValue?: unknown; properties?: Record<string, unknown>[] };
+
+type ImmMedia = Array<{ urls?: Record<string, string | null> }>;
+const bigUrl = (m: { urls?: Record<string, string | null> }): string | null => m.urls?.large ?? m.urls?.medium ?? null;
+
+/**
+ * Foto in grande, planimetrie e piano dalla pagina dell'annuncio (verificato dal vivo il 09/12:
+ * `multimedia.photos` 12-55 con `urls.large`, `multimedia.floorplans` a parte, `floor.value`
+ * «4°, con ascensore»). L'elenco ha solo le foto piccole e niente planimetrie.
+ */
+export function immobiliareMedia(re: ImmDetailEstate | undefined): Pick<Listing, 'photoUrls' | 'floorplanUrls' | 'facts'> {
+  const prop = re?.properties?.[0] as { multimedia?: { photos?: ImmMedia; floorplans?: ImmMedia }; floor?: { value?: unknown } } | undefined;
+  const out: Pick<Listing, 'photoUrls' | 'floorplanUrls' | 'facts'> = {};
+  const photos = (prop?.multimedia?.photos ?? []).map(bigUrl).filter((u): u is string => !!u);
+  const plans = (prop?.multimedia?.floorplans ?? []).map(bigUrl).filter((u): u is string => !!u);
+  if (photos.length) out.photoUrls = photos;
+  if (plans.length) out.floorplanUrls = plans;
+  if (typeof prop?.floor?.value === 'string' && prop.floor.value.trim()) out.facts = { piano: prop.floor.value.trim() };
+  return out;
+}
 
 /**
  * Il testo dell'annuncio dalla sua pagina: contratto, testo completo, costi. L'elenco ha solo il
@@ -185,14 +214,22 @@ export function immobiliareDetailText(re: ImmDetailEstate | undefined, listDesc:
  * La pagina di un annuncio: testo completo, contratto e la riga «COSTI:» (spese, riscaldamento,
  * disponibilità; `NO_COSTS` se la scheda non le indica). Se non si legge, lancia.
  */
-export async function readImmobiliareDetail(page: Page, url: string, listDesc: string | null | undefined): Promise<string> {
+export async function readImmobiliareDetail(page: Page, url: string, listDesc: string | null | undefined, into?: Listing): Promise<string> {
   const res = await gotoResilient(page, url);
   await page.waitForTimeout(800);
   // Prima i dati, poi il codice: Immobiliare risponde 403 con l'annuncio completo (la prima pagina di
   // una sessione, visto il 09/12), e scartarla per il codice fermava la lettura dopo tre di fila.
   const d = await readNextData<{ props?: { pageProps?: { detailData?: { realEstate?: ImmDetailEstate } } } }>(page);
-  const text = immobiliareDetailText(d?.props?.pageProps?.detailData?.realEstate, listDesc);
-  if (text) return text;
+  const estate = d?.props?.pageProps?.detailData?.realEstate;
+  const text = immobiliareDetailText(estate, listDesc);
+  if (text) {
+    // Foto e planimetrie insieme al testo: la pagina si apre una volta sola.
+    if (into) {
+      const media = immobiliareMedia(estate);
+      Object.assign(into, { ...media, ...(media.facts ? { facts: { ...into.facts, ...media.facts } } : {}), mediaRead: true });
+    }
+    return text;
+  }
   await assertListingPage(page, 'immobiliare', res); // tolto → GoneError, altri errori col codice HTTP
   await assertNotBlocked(page);
   throw new Error('immobiliare: scheda senza dati');

@@ -53,6 +53,8 @@ export function mergeProposal(current: Profile, proposal: z.infer<typeof Profile
   const v = pick(votoMinimo, current.votoMinimo), r = pick(requisiti, current.requisiti);
   if (v != null) out.votoMinimo = v;
   if (r) out.requisiti = r;
+  // Non si propone dalla chat: resta quello scelto nel profilo.
+  if (current.fotoExtra) out.fotoExtra = current.fotoExtra;
   // Una città che la proposta non nomina perde le zone, ma non l'area disegnata a mano.
   for (const prev of current.zones) {
     if ((prev.area || prev.riferimento) && !out.zones.some((z) => z.city === prev.city)) {

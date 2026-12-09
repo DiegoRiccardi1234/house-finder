@@ -3,13 +3,14 @@ import { dedupKey, groupCityOf, textSignature } from './state.js';
 import { applyRules, checkRules, cityOf } from './rules.js';
 import { budgetLimits } from './budget.js';
 import { bboxOf, geocodeAddress, streetFromText } from './geocode.js';
-import { loadProfile, type Commute, type Profile } from '../config/profile.js';
+import { FOTO_EXTRA, loadProfile, type Commute, type Profile } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { matches, isResidential } from './match.js';
 import { ListingStore, type StoredListing } from './store.js';
 import { scoreBatch, configured as aiConfigured, DESC_MAX, type ScoreResult } from '../ai/score.js';
-import { describePhotos, visionConfigured } from '../ai/vision.js';
-import { cacheThumbs, isCachedThumb, pruneThumbs } from './thumbs.js';
+import { describePhotos, reviewGallery, visionConfigured } from '../ai/vision.js';
+import { cacheThumbs, isCachedThumb, pruneThumbs, readThumbDataUri } from './thumbs.js';
+import { galleryPicks, gallerySig, galleryTargets, photoNote } from './gallery.js';
 import { beginScoringTask, endScoringTask } from '../ai/endpoint-health.js';
 import { knownContact, paidServiceNames, publisherNote } from './contact.js';
 import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.js';
@@ -17,7 +18,7 @@ import { transitKey, transitLabel, transitTrip, type TransitInfo } from './trans
 import { haversineKm } from './geo.js';
 import { readImmobiliareDetail } from '../sources/immobiliare.js';
 import { GoneError } from '../sources/page-utils.js';
-import { fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
+import { applyIdealistaMedia, fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
 
 /**
  * Pipeline importabile: raccoglie annunci dai canali, li de-duplica, li valuta con l'AI e
@@ -773,10 +774,14 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
       // si prendevano solo le spese e di Idealista non le etichette) e copie doppione di una casa in
       // lista, il cui testo va all'AI con quello della copia tenuta. Tutti, una volta (`detailRead`).
       // Tre pagine di fila non lette = portale che blocca: si smette e si riprova alla scansione dopo.
+      // Dalla 1.12.0 la stessa pagina dà anche foto e planimetrie (`mediaRead`).
       // Il testo cambiato rifà il voto una volta (`textChanged`), della casa e della copia che l'ha assorbita.
       const owners = copyOwners(opts.store.all());
       const unread = (src: string) => opts.store.all()
-        .filter((r) => r.listing.source === src && !r.listing.detailRead && (r.status !== 'dismissed' || owners.has(r.listing.url)));
+        .filter((r) => r.listing.source === src && (
+          (!r.listing.detailRead && (r.status !== 'dismissed' || owners.has(r.listing.url)))
+          // Lette prima della 1.12.0 senza foto e planimetrie: si riaprono una volta, solo quelle in lista.
+          || (!r.listing.mediaRead && r.status !== 'dismissed')));
       const changed = (r: StoredListing, before: string | null | undefined) => {
         if (r.listing.desc === before) return;
         if (r.status !== 'dismissed' && r.ai) r.textChanged = true;
@@ -795,7 +800,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         let page = await ctx.newPage();
         try {
           await readAll('immobiliare', async (r) => {
-            r.listing.desc = await readImmobiliareDetail(page, r.listing.url, r.listing.desc);
+            r.listing.desc = await readImmobiliareDetail(page, r.listing.url, r.listing.desc, r.listing);
             return true;
           }, async () => {
             await renewCtx();
@@ -812,6 +817,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           // La pagina ha il testo completo: sostituisce lo snippet dell'elenco.
           r.listing.desc = full.text;
           if (full.advertiser) r.listing.advertiser = full.advertiser;
+          applyIdealistaMedia(r.listing, full.media);
           return true;
         }, async () => { await renewCtx(); });
       }
@@ -1058,7 +1064,7 @@ export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: A
   if (fresh) log(`[rivaluto] ${fresh} annunci in lista ancora senza voto (rimessi dai minuti a piedi o coi mezzi)`);
   const byUrl = recordsByUrl(store.all());
   try {
-    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing))), log, { resetPenalties: false, signal });
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, photoNote(r), r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing))), log, { resetPenalties: false, signal });
     let done = 0;
     for (const r of targets) {
       const res = scores.get(r.key);
@@ -1077,6 +1083,75 @@ export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: A
     return done;
   } catch (e) {
     log(`[rivaluto] non riuscito: ${(e as Error).message}`);
+    return 0;
+  }
+}
+
+/**
+ * La seconda occhiata alle foto (`core/gallery.ts`): per le case in lista col voto alto l'AI guarda
+ * fino a `fotoExtra.max` foto e le planimetrie in una richiesta, poi il voto si rifà con quello che ha
+ * visto. Le immagini si copiano in locale (Subito blocca l'hotlink) e restano per la scheda.
+ * Ritorna quante case ha rivotato. Non lancia: una casa non guardata tiene il voto che aveva.
+ */
+export async function reviewGalleries(store: ListingStore, profile: Profile, log: LogFn, signal?: AbortSignal): Promise<number> {
+  if (!visionConfigured()) return 0;
+  const targets = galleryTargets(store.all(), profile);
+  if (!targets.length) return 0;
+  const { soglia, max } = profile.fotoExtra ?? FOTO_EXTRA;
+  log(`[foto] ${targets.length} case col voto da ${soglia} in su: guardo fino a ${max} foto e la planimetria…`);
+  const seen: StoredListing[] = [];
+  let done = 0;
+  for (const r of targets) {
+    if (signal?.aborted) break;
+    const { photos, plans } = galleryPicks(r, max);
+    try {
+      const local = await cacheThumbs([...photos, ...plans]);
+      const src = async (u: string): Promise<string> => {
+        const p = local.get(u);
+        return (p ? await readThumbDataUri(p) : null) ?? u;
+      };
+      const summary = await reviewGallery(await Promise.all(photos.map(src)), await Promise.all(plans.map(src)), log);
+      if (summary) {
+        const planimetrie = plans.map((u) => local.get(u)).filter((p): p is string => !!p);
+        r.gallery = {
+          at: new Date().toISOString(),
+          sig: gallerySig(photos, plans),
+          photos: photos.length,
+          plans: plans.length,
+          summary,
+          scoreBefore: r.ai?.score ?? null,
+          ...(planimetrie.length ? { planimetrie } : {}),
+        };
+        // La scheda le mostra tutte: prima la copertina, poi le foto e le planimetrie in locale.
+        const copies = [...photos, ...plans].map((u) => local.get(u)).filter((p): p is string => !!p);
+        r.photos = [...new Set([...r.photos.slice(0, 1), ...copies])];
+        seen.push(r);
+      }
+    } catch (e) {
+      log(`[foto] ${r.listing.title.slice(0, 50)}: non riuscito (${(e as Error).message.slice(0, 80)})`);
+    }
+    done++;
+    if (done % 5 === 0 || done === targets.length) log(`[foto] ${done}/${targets.length} case guardate`);
+  }
+  if (!seen.length) return 0;
+  const byUrl = recordsByUrl(store.all());
+  try {
+    const scores = await scoreBatch(seen.map((r) => forAi(r.listing, photoNote(r), r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing))), log, { resetPenalties: false, signal });
+    let n = 0;
+    for (const r of seen) {
+      const res = scores.get(r.key);
+      if (!res) continue;
+      r.ai = res.ai;
+      r.fields = res.fields;
+      r.scoredContact = knownContact(r.listing);
+      r.scoredWalkMin = r.walk?.min ?? null;
+      r.scoredTransitMin = r.transit?.min ?? null;
+      n++;
+      log(`[foto] ${r.listing.title.slice(0, 50)}: ${r.gallery?.scoreBefore ?? '-'} → ${res.ai.score} (${r.gallery?.photos} foto${r.gallery?.plans ? ' + planimetria' : ''})`);
+    }
+    return n;
+  } catch (e) {
+    log(`[foto] voto non rifatto: ${(e as Error).message}`);
     return 0;
   }
 }
@@ -1351,6 +1426,18 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
     if (n) {
       applyRules(opts.store.all(), loadProfile(), new Date().toISOString());
       await save('rivaluto', [], checkpoint);
+    }
+  }
+
+  // Le case col voto alto: più foto e la planimetria, poi il voto si rifà (fino a 5 foto, 09/12).
+  if (!saveFailed && !stopRequested(opts) && (opts.score ?? aiConfigured()) && (opts.vision ?? visionConfigured())) {
+    const checkpoint = opts.store.checkpoint();
+    const profile = loadProfile();
+    const n = await reviewGalleries(opts.store, profile, log, opts.signal);
+    if (n) {
+      const r = applyRules(opts.store.all(), profile, new Date().toISOString());
+      if (r.dismissed || r.restored) log(`[foto] dopo il voto nuovo: ${r.dismissed} scartati · ${r.restored} rimessi fra i nuovi`);
+      await save('foto', [], checkpoint);
     }
   }
 

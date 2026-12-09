@@ -76,6 +76,8 @@ export interface StoredListing {
   ai: AiScore | null;
   fields: ListingFields | null;
   visionSummary: string | null;
+  /** La seconda occhiata dell'AI: più foto e la planimetria, solo sulle case col voto alto. */
+  gallery?: { at: string; photos: number; plans: number; summary: string; scoreBefore?: number | null; planimetrie?: string[] } | null;
   photos: string[];
   channel: string;
   firstSeen: string;
@@ -296,6 +298,8 @@ export interface Profile {
   ingresso?: string | null;
   /** Sotto questo voto: scartata. Assente = 10. */
   votoMinimo?: number | null;
+  /** Dalle case con voto da `soglia` in su l'AI guarda fino a `max` foto e la planimetria. Assente = 60 e 5. */
+  fotoExtra?: { soglia: number; max: number } | null;
   requisiti?: Requisiti | null;
 }
 

@@ -64,7 +64,50 @@ function photoSources(rec: StoredListing): string[] {
   return [...new Set(raw)].map(imgSrc);
 }
 
+/**
+ * La copertina, e le foto in più quando l'AI le ha guardate (`gallery`): si sfogliano con le frecce.
+ * La copertina tiene i suoi ripieghi (`photoSources`); le altre sono sempre copie locali.
+ */
 function Thumb({ rec }: { rec: StoredListing }) {
+  const extra = rec.photos.slice(1);
+  const [idx, setIdx] = useState(0);
+  const total = 1 + extra.length;
+  if (idx > 0 && extra[idx - 1]) {
+    const path = extra[idx - 1]!;
+    const plan = rec.gallery?.planimetrie?.includes(path);
+    return (
+      <>
+        <img key={path} src={imgSrc(path)} alt={plan ? 'Planimetria' : ''} className={cx('h-full w-full', plan ? 'bg-white object-contain' : 'object-cover')} loading="lazy" referrerPolicy="no-referrer" />
+        <GalleryNav idx={idx} total={total} plan={!!plan} onMove={setIdx} />
+      </>
+    );
+  }
+  return (
+    <>
+      <Cover rec={rec} />
+      {total > 1 && <GalleryNav idx={0} total={total} plan={false} onMove={setIdx} />}
+    </>
+  );
+}
+
+function GalleryNav({ idx, total, plan, onMove }: { idx: number; total: number; plan: boolean; onMove: (i: number) => void }) {
+  const move = (d: number) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    onMove((idx + d + total) % total);
+  };
+  const arrow = 'absolute top-1/2 -translate-y-1/2 rounded-full bg-surface-hi/85 px-2 py-0.5 text-sm text-ink shadow backdrop-blur hover:bg-surface-hi';
+  return (
+    <>
+      <button type="button" aria-label="Foto precedente" className={cx(arrow, 'left-2')} onClick={move(-1)}>‹</button>
+      <button type="button" aria-label="Foto successiva" className={cx(arrow, 'right-2')} onClick={move(1)}>›</button>
+      <span className="absolute bottom-2 right-2">
+        <Badge mono tone="neutral" className="bg-surface-hi/90 backdrop-blur">{plan ? 'planimetria · ' : ''}{idx + 1}/{total}</Badge>
+      </span>
+    </>
+  );
+}
+
+function Cover({ rec }: { rec: StoredListing }) {
   const sources = photoSources(rec);
   const [attempt, setAttempt] = useState(0);
   const src = sources[attempt];
@@ -87,6 +130,12 @@ function Thumb({ rec }: { rec: StoredListing }) {
       onError={() => setAttempt((n) => n + 1)}
     />
   );
+}
+
+/** «5 foto + planimetria viste»: dice che il voto le ha guardate, non solo la copertina. */
+function galleryLabel(g: { photos: number; plans: number }): string {
+  const plans = g.plans ? ` + ${g.plans === 1 ? 'planimetria' : `${g.plans} planimetrie`}` : '';
+  return `${g.photos} foto${plans} viste`;
 }
 
 const CHANNEL_LABEL: Record<string, string> = {
@@ -459,7 +508,14 @@ export function ListingCard({
           </p>
         )}
 
-        {rec.visionSummary && (
+        {rec.gallery?.summary ? (
+          <p className="text-xs text-faint">
+            <Kicker>{galleryLabel(rec.gallery)}</Kicker> {rec.gallery.summary}
+            {rec.gallery.scoreBefore != null && rec.ai && rec.gallery.scoreBefore !== rec.ai.score && (
+              <span className="text-muted"> · voto {rec.gallery.scoreBefore} → {rec.ai.score} dopo queste foto</span>
+            )}
+          </p>
+        ) : rec.visionSummary && (
           <p className="text-xs text-faint">
             <Kicker>foto</Kicker> {rec.visionSummary}
           </p>

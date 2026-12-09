@@ -68,6 +68,29 @@ export function buildDesc(it: SubitoItem): string | null {
   return desc || null;
 }
 
+/**
+ * Le foto e la scheda di Subito, già nell'elenco (verificato dal vivo il 09/12: 3-6 foto per annuncio,
+ * `/furnished` «Sì», `/floor` «2»). Subito non separa le planimetrie dalle foto.
+ */
+export function subitoGallery(it: SubitoItem): Pick<Listing, 'photoUrls' | 'facts'> {
+  const out: Pick<Listing, 'photoUrls' | 'facts'> = {};
+  const photos = (it.images ?? []).map((i) => i?.cdnBaseUrl).filter((u): u is string => !!u).map((u) => `${u}?rule=${SUBITO_IMG_RULE}`);
+  if (photos.length) out.photoUrls = photos;
+  const arredato = furnishedFact(featureValue(it, '/furnished')?.value);
+  const piano = featureValue(it, '/floor')?.value?.trim();
+  if (arredato || piano) out.facts = { ...(arredato ? { arredato } : {}), ...(piano ? { piano } : {}) };
+  return out;
+}
+
+/** «Sì», «No», «Parzialmente»: solo una risposta chiara diventa un dato. */
+export function furnishedFact(v: string | null | undefined): 'sì' | 'parziale' | 'no' | undefined {
+  const s = v?.trim().toLowerCase() ?? '';
+  if (/parzial|in parte/.test(s)) return 'parziale';
+  if (/^non\b|^no\b/.test(s)) return 'no';
+  if (/^s[iì](?![a-z])|^arredat/.test(s)) return 'sì';
+  return undefined;
+}
+
 /** Mappa un item Subito grezzo in Listing. Esportata per i test. */
 export function mapItem(it: SubitoItem): Listing | null {
   const url = it.urls?.default;
@@ -87,6 +110,7 @@ export function mapItem(it: SubitoItem): Listing | null {
     thumb: subitoThumb(it),
     desc: buildDesc(it),
     geo: subitoGeo(it),
+    ...subitoGallery(it),
     advertiser: typeof it.advertiser?.company === 'boolean'
       ? { company: it.advertiser.company, name: it.advertiser.shopName?.trim() || it.advertiser.name?.trim() || null }
       : null,

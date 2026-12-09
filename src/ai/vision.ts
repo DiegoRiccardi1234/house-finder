@@ -20,7 +20,6 @@ import { RuntimeError } from './runtime.js';
  * tutti i provider senza esporre un endpoint pubblico.
  */
 
-const MAX_IMAGES = 30; // tetto per run (costo/tempo: ~4s/immagine sui free)
 const CONCURRENCY = 3;
 
 export function visionConfigured(): boolean {
@@ -29,22 +28,22 @@ export function visionConfigured(): boolean {
 
 const PROMPT =
   'Sei un assistente immobiliare. Descrivi in UNA frase concisa (max 25 parole), in italiano, cosa mostra ' +
-  'questa foto di un annuncio in affitto: stato/ristrutturazione, luminosità, arredamento, qualità percepita. ' +
+  'questa foto di un annuncio immobiliare: stato/ristrutturazione, luminosità, arredamento, qualità percepita. ' +
   'Se non è una foto reale dell’immobile (disegno, schizzo, render, immagine generata, planimetria, logo o testo), ' +
   'inizia con «NON È UNA FOTO REALE:» e di’ cos’è, senza giudicare stato o qualità. ' +
   'Solo la descrizione, niente preamboli.';
 
 const MAX_MODELS = 3; // come taskChat: oltre, di solito il problema non è il modello
 
-function requestFor(url: string, model: string): ChatRequest {
+function requestFor(images: string[], model: string, prompt = PROMPT): ChatRequest {
   return {
     model,
     messages: [
       {
         role: 'user',
         content: [
-          { type: 'text', text: PROMPT },
-          { type: 'image', url },
+          { type: 'text', text: prompt },
+          ...images.map((url) => ({ type: 'image', url })),
         ],
       },
     ],
@@ -60,18 +59,20 @@ function requestFor(url: string, model: string): ChatRequest {
 const ROUTE = 'connessione del task';
 
 async function describeOne(
-  url: string,
+  url: string | string[],
   chain: ModelRef[],
   excluded: Set<string>,
   errors: Map<string, number> = new Map(),
   route = false,
+  prompt = PROMPT,
 ): Promise<string | null> {
+  const images = Array.isArray(url) ? url : [url];
   // Prima la connessione scelta per le foto (es. Claude in abbonamento). Se fallisce, per il resto
   // della run si passa ai modelli dei provider configurati: una foto senza descrizione abbassa il
   // voto meno di quanto costi riprovare 30 volte una connessione giù (login scaduto, limite d'uso).
   if (route && !excluded.has(ROUTE)) {
     try {
-      const text = (await taskChat('vision', requestFor(url, ''))).text.trim();
+      const text = (await taskChat('vision', requestFor(images, '', prompt))).text.trim();
       if (text) return text;
       excluded.add(ROUTE);
     } catch (error) {
@@ -86,7 +87,7 @@ async function describeOne(
     const key = refKey(ref);
     if (excluded.has(key)) continue;
     try {
-      const reply = await getProvider(ref.provider).chat(requestFor(url, ref.model));
+      const reply = await getProvider(ref.provider).chat(requestFor(images, ref.model, prompt));
       const text = reply.text.trim();
       if (text) return text;
       recordPenalty(key, 'empty');
@@ -122,7 +123,8 @@ async function imageSourceFor(l: Listing, cached: Map<string, string>): Promise<
 
 /**
  * Descrive le foto degli annunci che ne hanno una. Ritorna mappa dedupKey → descrizione.
- * Concorrenza limitata + tetto immagini per non saturare i free tier.
+ * Concorrenza limitata per non saturare i free tier. Nessun tetto: ogni casa che arriva al voto
+ * ha la sua foto descritta (prima 30 per scansione, e le altre si votavano senza).
  *
  * `cached` = dedupKey → `/thumbs/…` prodotta dalla pipeline (vedi `core/thumbs.ts`).
  */
@@ -135,7 +137,7 @@ export async function describePhotos(
   const out = new Map<string, string>();
   if (!visionConfigured()) return out;
 
-  const withPhoto = listings.filter((l) => l.thumb || cached.has(dedupKey(l))).slice(0, MAX_IMAGES);
+  const withPhoto = listings.filter((l) => l.thumb || cached.has(dedupKey(l)));
   if (!withPhoto.length) return out;
 
   const explicit = hasExplicitRoute('vision');
@@ -170,4 +172,37 @@ export async function describePhotos(
     log('[vision] tutti i modelli vision hanno fallito (limite o errore): foto senza descrizione in questa run');
   }
   return out;
+}
+
+/**
+ * La seconda occhiata: più foto e le planimetrie della stessa casa in una richiesta sola, per le case
+ * col voto alto (`core/gallery.ts`). La copertina da sola non mostrava la doccia in cucina di via
+ * Pastrengo (09/12). Le planimetrie vanno dopo le foto e il prompt dice quante sono.
+ * `null` = nessun modello ce l'ha fatta: la casa tiene il voto che aveva.
+ */
+export async function reviewGallery(
+  photos: string[],
+  plans: string[],
+  log: (m: string) => void = () => {},
+): Promise<string | null> {
+  if (!visionConfigured() || !photos.length && !plans.length) return null;
+  const explicit = hasExplicitRoute('vision');
+  const chain = await buildChainForTask('vision').then((c) => c.slice(0, MAX_MODELS)).catch(() => [] as ModelRef[]);
+  if (!chain.length && !explicit) return null;
+  const errors = new Map<string, number>();
+  const text = await describeOne([...photos, ...plans], chain, new Set(), errors, explicit, galleryPrompt(photos.length, plans.length));
+  if (!text && errors.size) log(`[foto] errori: ${[...errors].map(([what, n]) => `${what} ×${n}`).join(' · ')}`);
+  return text;
+}
+
+export function galleryPrompt(photos: number, plans: number): string {
+  const what = [photos ? `${photos} foto` : '', plans ? `${plans === 1 ? 'una planimetria' : `${plans} planimetrie`} (le ultime immagini)` : ''].filter(Boolean).join(' e ');
+  return 'Sei un assistente immobiliare. Ricevi ' + what + ' della stessa casa, da un annuncio. ' +
+    'In italiano, al massimo 70 parole, scrivi solo quello che si vede: stato e ristrutturazione, luce, ' +
+    'arredamento (completo, parziale, assente), cucina (stanza separata, angolo cottura, a vista nel soggiorno), ' +
+    'bagno (finestra, doccia o vasca; di’ se la doccia o il lavandino sono in cucina o in camera), open space, ' +
+    'difetti visibili (muffa, crepe, mobili rovinati, impianti vecchi). ' +
+    (plans ? 'Dalla planimetria: quante stanze, se camera e cucina sono separate, dove sta il bagno. ' : '') +
+    'Ignora le immagini che non sono della casa (render, loghi, mappe, testo). ' +
+    'Niente supposizioni e niente preamboli.';
 }

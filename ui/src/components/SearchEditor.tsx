@@ -204,6 +204,32 @@ function VotoMinimoField({ value, onChange }: { value: number | null; onChange: 
   );
 }
 
+/** La seconda occhiata alle foto: da che voto, quante foto. 0 foto = spenta. */
+function FotoExtraField({ value, onChange }: { value: { soglia: number; max: number } | null; onChange: (v: { soglia: number; max: number } | null) => void }) {
+  const v = value ?? { soglia: 60, max: 5 };
+  const set = (patch: Partial<typeof v>) => {
+    const next = { ...v, ...patch };
+    onChange(next.soglia === 60 && next.max === 5 ? null : next);
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <Field label={v.max ? `Più foto e la planimetria dalle case con voto da ${v.soglia} in su` : 'Più foto: spento'} hint="L'AI guarda le altre foto e la planimetria (bagno, cucina, open space) e rifà il voto. Le altre case restano con la sola copertina.">
+        {(a) => <input {...a} type="range" min={40} max={90} step={5} value={v.soglia} disabled={!v.max} onChange={(e) => set({ soglia: Number(e.target.value) })} className="w-full max-w-md accent-[var(--accent)]" />}
+      </Field>
+      <Field label="Quante foto al massimo per casa">
+        {(a) => (
+          <div className="max-w-xs"><Select {...a} value={v.max} onChange={(e) => set({ max: Number(e.target.value) })}>
+            <option value={0}>nessuna (spento)</option>
+            <option value={3}>3</option>
+            <option value={5}>5</option>
+            <option value={8}>8</option>
+          </Select></div>
+        )}
+      </Field>
+    </div>
+  );
+}
+
 function IngressoField({ value, onChange }: { value: string | null; onChange: (d: string | null) => void }) {
   return (
     <div className="flex flex-col gap-3">
@@ -574,9 +600,10 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
         <IngressoField value={p.ingresso ?? null} onChange={(ingresso) => set({ ingresso })} />
       </Section>
 
-      <Section title="Requisiti e voto minimo" intro="Regole che l'app applica da sola, senza aspettare l'AI. Tutto il resto (piano, ascensore, balcone) lo giudica l'AI insieme alla casa.">
+      <Section title="Requisiti, voto minimo e foto" intro="Regole che l'app applica da sola, senza aspettare l'AI. Tutto il resto (piano, ascensore, balcone) lo giudica l'AI insieme alla casa.">
         <RequisitiFields value={p.requisiti ?? null} onChange={(requisiti) => set({ requisiti })} />
         <VotoMinimoField value={p.votoMinimo ?? null} onChange={(votoMinimo) => set({ votoMinimo })} />
+        <FotoExtraField value={p.fotoExtra ?? null} onChange={(fotoExtra) => set({ fotoExtra })} />
       </Section>
 
       <Section title="Irrinunciabili" intro="Quello su cui non transigi: l'AI penalizza forte chi non li rispetta.">

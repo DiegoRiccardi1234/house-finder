@@ -295,7 +295,7 @@ export function createSetupRouter(
       });
 
     // Chi cerca casa e soglia passano dallo stesso normalizzatore della lettura da disco.
-    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso, votoMinimo: b.votoMinimo, requisiti: b.requisiti });
+    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso, votoMinimo: b.votoMinimo, requisiti: b.requisiti, fotoExtra: b.fotoExtra });
     const profile: Profile = {
       searches,
       zones,
@@ -308,6 +308,7 @@ export function createSetupRouter(
       ...(extra.ingresso ? { ingresso: extra.ingresso } : {}),
       ...(extra.votoMinimo != null ? { votoMinimo: extra.votoMinimo } : {}),
       ...(extra.requisiti ? { requisiti: extra.requisiti } : {}),
+      ...(extra.fotoExtra ? { fotoExtra: extra.fotoExtra } : {}),
     };
 
     // I criteri che l'AI legge prima e dopo: se cambiano, la lista si rivota (`markCriteriaChanged`).
