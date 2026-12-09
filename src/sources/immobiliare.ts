@@ -168,7 +168,7 @@ type ImmDetailEstate = { contractValue?: unknown; properties?: Record<string, un
  * Il testo dell'annuncio dalla sua pagina: contratto, testo completo, costi. L'elenco ha solo il
  * riassunto (~110 caratteri): il 09/12 via Piazzi 16 era votata senza sapere «CONTRATTO PER
  * STUDENTI» né «Affitto, transitorio», scritti solo qui (`detailData.realEstate`, verificato dal vivo).
- * Il contratto va in testa: l'AI legge i primi 1500 caratteri e il testo da solo li supera.
+ * Il contratto va in testa: l'AI legge solo l'inizio (`DESC_MAX`) e il testo da solo può superarlo.
  */
 export function immobiliareDetailText(re: ImmDetailEstate | undefined, listDesc: string | null | undefined): string | null {
   const prop = re?.properties?.[0];
@@ -188,12 +188,14 @@ export function immobiliareDetailText(re: ImmDetailEstate | undefined, listDesc:
 export async function readImmobiliareDetail(page: Page, url: string, listDesc: string | null | undefined): Promise<string> {
   const res = await gotoResilient(page, url);
   await page.waitForTimeout(800);
-  await assertListingPage(page, 'immobiliare', res); // tolto → GoneError, altri errori col codice HTTP
-  await assertNotBlocked(page);
+  // Prima i dati, poi il codice: Immobiliare risponde 403 con l'annuncio completo (la prima pagina di
+  // una sessione, visto il 09/12), e scartarla per il codice fermava la lettura dopo tre di fila.
   const d = await readNextData<{ props?: { pageProps?: { detailData?: { realEstate?: ImmDetailEstate } } } }>(page);
   const text = immobiliareDetailText(d?.props?.pageProps?.detailData?.realEstate, listDesc);
-  if (!text) throw new Error('immobiliare: scheda senza dati');
-  return text;
+  if (text) return text;
+  await assertListingPage(page, 'immobiliare', res); // tolto → GoneError, altri errori col codice HTTP
+  await assertNotBlocked(page);
+  throw new Error('immobiliare: scheda senza dati');
 }
 
 /** Le righe dei costi di Immobiliare in coda alla descrizione: l'AI ne fa spese e disponibilità. */

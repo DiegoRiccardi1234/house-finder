@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.6] - 2026-12-09
+
+### Fixed
+
+- Immobiliare answers HTTP 403 with the full listing on the first page of a browser session. The app
+  treated that answer as an error: page reading and the removed-listings check gave up after three in a
+  row, leaving 55 of 98 pages unread and 82 listings unchecked. Pages are now read when they show the
+  listing, whatever the status code, and the removed-listings check counts them as still online.
+- When a portal does block the browser session (about 45 pages on Immobiliare), reading and the
+  removed-listings check open a fresh session and retry the pages that failed. They stop only if the
+  fresh session reads nothing, which is a real block.
+- The removed-listings check waits two seconds on each page like a real visitor: closing pages right
+  after loading got even a fresh session blocked within seconds.
+
 ## [1.10.5] - 2026-12-09
 
 ### Fixed

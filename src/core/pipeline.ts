@@ -717,7 +717,8 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
 
   const browser = await launchBrowser();
   try {
-    const ctx = await newContext(browser); // dentro il try: se lancia, il browser viene comunque chiuso
+    // `let`: la lettura delle pagine la rinnova quando un portale blocca la sessione (`renewCtx`).
+    let ctx = await newContext(browser); // dentro il try: se lancia, il browser viene comunque chiuso
     try {
       for (const profile of searches) {
         if (stopRequested(opts)) break;
@@ -782,52 +783,26 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         const owner = owners.get(r.listing.url);
         if (owner?.ai) owner.textChanged = true;
       };
-      const readAll = async (src: string, read1: (r: StoredListing) => Promise<boolean>) => {
-        const todo = unread(src);
-        if (!todo.length) return;
-        if (todo.length > 30) log(`[${src}] pagine da leggere per intero: ${todo.length} (qualche secondo l'una, una volta sola)…`);
-        let read = 0, fails = 0, gone = 0;
-        let lastError = '';
-        for (const r of todo) {
-          if (stopRequested(opts)) break;
-          const before = r.listing.desc;
-          let ok = false;
-          try {
-            ok = await read1(r);
-          } catch (e) {
-            // Annuncio tolto: è una risposta, non un blocco. Lo scartano le regole a fine canale.
-            if (e instanceof GoneError) {
-              const at = new Date().toISOString();
-              r.goneAt = at;
-              r.goneCheckedAt = at;
-              gone++;
-              fails = 0;
-              continue;
-            }
-            lastError = (e as Error).message;
-          }
-          if (!ok) {
-            if (++fails >= 3) break;
-            continue;
-          }
-          fails = 0;
-          r.listing.detailRead = true;
-          changed(r, before);
-          read++;
-        }
-        const left = todo.length - read - gone;
-        const why = stopRequested(opts) ? 'scansione fermata' : `il portale non risponde${lastError ? `, ultima risposta: ${lastError.slice(0, 80)}` : ''}`;
-        log(`[${src}] pagine degli annunci in lista e delle copie: ${read}/${todo.length} lette${gone ? ` · ${gone} tolti dal portale` : ''}${left ? ` (${left} alla prossima: ${why})` : ''}`);
+      // Sessione nuova (cookie puliti) al posto di quella bloccata: le ricerche sono già finite.
+      const renewCtx = async () => {
+        await ctx.close().catch(() => {});
+        ctx = await newContext(browser);
+        return ctx;
       };
+      const readAll = (src: string, read1: (r: StoredListing) => Promise<boolean>, renew: () => Promise<void>) =>
+        readListingPages(src, unread(src), read1, { log, stop: () => stopRequested(opts), changed, renew });
       if (active.some((s) => s.name === 'immobiliare') && !stopRequested(opts)) {
-        const page = await ctx.newPage();
+        let page = await ctx.newPage();
         try {
           await readAll('immobiliare', async (r) => {
             r.listing.desc = await readImmobiliareDetail(page, r.listing.url, r.listing.desc);
             return true;
+          }, async () => {
+            await renewCtx();
+            page = await ctx.newPage();
           });
         } finally {
-          await page.close();
+          await page.close().catch(() => {});
         }
       }
       if (active.some((s) => s.name === 'idealista') && !stopRequested(opts)) {
@@ -838,7 +813,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           r.listing.desc = full.text;
           if (full.advertiser) r.listing.advertiser = full.advertiser;
           return true;
-        });
+        }, async () => { await renewCtx(); });
       }
       // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
       // Solo per i portali che hanno risposto, altrimenti «non trovato» non vuol dire niente.
@@ -849,7 +824,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           const answered = active.map((s) => s.name).filter((n) => succeededBy.get(n as ChannelId) && (GONE_SOURCES as readonly string[]).includes(n));
           const seen = new Set([...collectedBy.values()].flat().map(dedupKey));
           const now = new Date().toISOString();
-          await markGone(ctx, goneCandidates(opts.store.all(), answered, seen, now), now, log, opts.signal);
+          await markGone(ctx, goneCandidates(opts.store.all(), answered, seen, now), now, log, opts.signal, renewCtx);
         } catch (e) {
           log(`[controllo] annunci tolti: non riuscito (${(e as Error).message})`);
         }
@@ -916,6 +891,78 @@ export function recordsByUrl(records: Iterable<StoredListing>): Map<string, Stor
   const m = new Map<string, StoredListing>();
   for (const r of records) m.set(r.listing.url, r);
   return m;
+}
+
+/**
+ * Legge per intero le pagine `todo` di un portale, una volta (`detailRead`). Un annuncio tolto è una
+ * risposta (`goneAt`), non un errore. Tre pagine di fila non lette = la sessione del browser è
+ * bloccata: con `renew` se ne apre una nuova e si riprovano quelle tre. Il 09/12 Immobiliare bloccava
+ * la sessione dopo ~45 pagine, e una sessione nuova leggeva subito le stesse pagine. Ci si arrende
+ * solo se una sessione nuova non legge niente (blocco vero, alla scansione dopo).
+ * Esportata per la prova a secco sull'archivio vero.
+ */
+export async function readListingPages(
+  src: string,
+  todo: StoredListing[],
+  read1: (r: StoredListing) => Promise<boolean>,
+  o: {
+    log: (m: string) => void;
+    stop?: () => boolean;
+    changed?: (r: StoredListing, before: string | null | undefined) => void;
+    renew?: () => Promise<void>;
+  },
+): Promise<{ read: number; gone: number; left: number; lastError: string; renewed: number }> {
+  const stop = o.stop ?? (() => false);
+  if (!todo.length) return { read: 0, gone: 0, left: 0, lastError: '', renewed: 0 };
+  if (todo.length > 30) o.log(`[${src}] pagine da leggere per intero: ${todo.length} (qualche secondo l'una, una volta sola)…`);
+  let read = 0, gone = 0, renewed = 0, answeredSinceRenew = 0;
+  let lastError = '';
+  let failed: StoredListing[] = []; // pagine non lette di fila
+  const queue = [...todo];
+  const retried = new Set<StoredListing>();
+  for (let i = 0; i < queue.length; i++) {
+    if (stop()) break;
+    const r = queue[i]!;
+    const before = r.listing.desc;
+    let ok = false;
+    try {
+      ok = await read1(r);
+    } catch (e) {
+      // Annuncio tolto: è una risposta, non un blocco. Lo scartano le regole a fine canale.
+      if (e instanceof GoneError) {
+        const at = new Date().toISOString();
+        r.goneAt = at;
+        r.goneCheckedAt = at;
+        gone++;
+        answeredSinceRenew++;
+        failed = [];
+        continue;
+      }
+      lastError = (e as Error).message;
+    }
+    if (!ok) {
+      failed.push(r);
+      if (failed.length < 3) continue;
+      // Sessione nuova solo se quella di adesso ha letto qualcosa: altrimenti è un blocco vero.
+      if (!o.renew || (renewed > 0 && answeredSinceRenew === 0)) break;
+      await o.renew();
+      renewed++;
+      answeredSinceRenew = 0;
+      for (const f of failed) if (!retried.has(f)) { retried.add(f); queue.push(f); }
+      failed = [];
+      continue;
+    }
+    failed = [];
+    answeredSinceRenew++;
+    r.listing.detailRead = true;
+    o.changed?.(r, before);
+    read++;
+  }
+  const left = todo.length - read - gone;
+  const why = stop() ? 'scansione fermata' : `il portale non risponde${lastError ? `, ultima risposta: ${lastError.slice(0, 80)}` : ''}`;
+  const fresh = renewed ? ` · ${renewed} ${renewed === 1 ? 'sessione nuova' : 'sessioni nuove'} del browser` : '';
+  o.log(`[${src}] pagine degli annunci in lista e delle copie: ${read}/${todo.length} lette${gone ? ` · ${gone} tolti dal portale` : ''}${fresh}${left ? ` (${left} alla prossima: ${why})` : ''}`);
+  return { read, gone, left, lastError, renewed };
 }
 
 /** Copia doppione (indirizzo) → la casa in lista che l'ha assorbita. */

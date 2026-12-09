@@ -99,7 +99,6 @@ export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ t
   const page = await ctx.newPage();
   try {
     const res = await gotoResilient(page, url);
-    await assertListingPage(page, 'idealista', res); // tolto → GoneError, altri errori col codice HTTP
     const detail = await page.evaluate(() => {
       const el =
         document.querySelector('.comment .adCommentsLanguage') ||
@@ -121,14 +120,17 @@ export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ t
         .filter(Boolean);
       return { desc, feats, professional, name, costs, tags };
     });
-    return { text: idealistaDetailText(detail), advertiser: idealistaAdvertiser(detail.professional, detail.name) };
+    const text = idealistaDetailText(detail);
+    // Prima i dati, poi il codice (come Immobiliare, che risponde 403 con l'annuncio completo).
+    if (!text) await assertListingPage(page, 'idealista', res); // tolto → GoneError, altri errori col codice HTTP
+    return { text, advertiser: idealistaAdvertiser(detail.professional, detail.name) };
   } finally {
     await page.close();
   }
 }
 
 /**
- * Il testo della pagina: etichette del portale in testa (l'AI legge i primi 1500 caratteri), poi
+ * Il testo della pagina: etichette del portale in testa (l'AI legge solo l'inizio, `DESC_MAX`), poi
  * descrizione, scheda e costi. `null` se la pagina non ha niente (un blocco, non un annuncio).
  */
 export function idealistaDetailText(d: { desc: string; feats: string[]; costs: string; tags?: string[] }): string | null {

@@ -17,6 +17,17 @@ test('goneFromResponse: solo le risposte verificate il 02/12 dicono «tolto»', 
   assert.equal(goneFromResponse('fb-group', 404, 'x'), null);
 });
 
+test('goneFromResponse: 403 con l\'annuncio mostrato = vivo (prima pagina di una sessione Immobiliare, 09/12)', () => {
+  assert.equal(goneFromResponse('immobiliare', 403, 'Bilocale via Giuseppe Piazzi 16', true), false);
+  assert.equal(goneFromResponse('idealista', 403, 'Bilocale', true), false);
+  // Il testo «tolto» vince anche se la pagina ha ancora il riquadro dell'annuncio.
+  assert.equal(goneFromResponse('immobiliare', 404, 'non è presente sul nostro sito o non è più disponibile', true), true);
+  // 429 senza annuncio: non si sa.
+  assert.equal(goneFromResponse('idealista', 429, 'Too many requests', false), null);
+  // Subito decide solo col codice.
+  assert.equal(goneFromResponse('subito', 403, '', true), null);
+});
+
 const rec = (key: string, over: Partial<StoredListing> = {}): StoredListing => ({
   key, listing: { source: key.split(':')[0]!, id: key, url: `https://x/${key}`, title: 't', price: 500 },
   ai: null, fields: null, visionSummary: null, photos: [], channel: 'subito',
@@ -53,8 +64,10 @@ test('markGone: tre risposte incerte di fila da un portale = lo si lascia stare;
           visits.push(u);
           return { status: () => (u.includes('immobiliare') ? 403 : u.endsWith('subito:9') ? 410 : 200) };
         },
-        evaluate: async () => 'pagina qualsiasi',
-        close: async () => {},
+        // Il testo della pagina sì, il riquadro dell'annuncio no (`LISTING_SHOWN`).
+        evaluate: async (e: string) => (String(e).includes('innerText') ? 'pagina qualsiasi' : false),
+        waitForTimeout: async () => {},
+      close: async () => {},
       };
     },
   };
@@ -64,7 +77,67 @@ test('markGone: tre risposte incerte di fila da un portale = lo si lascia stare;
   assert.equal(gone, 1);
   assert.equal(visits.filter((v) => v.includes('immobiliare')).length, 3);
   assert.equal(list[7]!.goneAt, '2026-12-09T10:00:00.000Z');
-  assert.match(logs.at(-1)!, /3 alla prossima: immobiliare non risponde \(HTTP 403\)/);
+  // Non decisi: i 3 aperti con risposta incerta e i 3 lasciati stare.
+  assert.match(logs.at(-1)!, /6 alla prossima: immobiliare non risponde \(HTTP 403\)/);
+});
+
+test('markGone: sessione bloccata = sessione nuova e si riprovano le pagine incerte', async () => {
+  const { markGone } = await import('../src/core/gone.js');
+  const now = '2026-12-09T10:00:00.000Z';
+  // La prima sessione risponde 403 senza annuncio dalla terza pagina in poi; la nuova risponde 200.
+  const session = (n: number) => {
+    let opened = 0;
+    return {
+      newPage: async () => ({
+        goto: async () => ({ status: () => (n === 0 && ++opened > 2 ? 403 : 200) }),
+        evaluate: async (e: string) => (String(e).includes('innerText') ? 'pagina' : false),
+        waitForTimeout: async () => {},
+      close: async () => {},
+      }),
+    };
+  };
+  let renewals = 0;
+  const list = Array.from({ length: 8 }, (_, i) => rec(`immobiliare:${i}`));
+  const logs: string[] = [];
+  await markGone(session(0) as never, list, now, (m) => logs.push(m), undefined, async () => session(++renewals) as never);
+  assert.equal(renewals, 1);
+  assert.equal(list.filter((r) => r.goneCheckedAt === now).length, 8);
+  assert.match(logs.at(-1)!, /0 tolti dal portale · 1 sessione nuova del browser$/);
+});
+
+test('markGone: una sessione nuova che non decide niente non se ne apre un\'altra', async () => {
+  const { markGone } = await import('../src/core/gone.js');
+  const now = '2026-12-09T10:00:00.000Z';
+  const blocked = {
+    newPage: async () => ({
+      goto: async () => ({ status: () => 403 }),
+      evaluate: async (e: string) => (String(e).includes('innerText') ? 'pagina' : false),
+      waitForTimeout: async () => {},
+      close: async () => {},
+    }),
+  };
+  let renewals = 0;
+  const list = Array.from({ length: 8 }, (_, i) => rec(`immobiliare:${i}`));
+  await markGone(blocked as never, list, now, () => {}, undefined, async () => { renewals++; return blocked as never; });
+  assert.equal(renewals, 1);
+  assert.equal(list.filter((r) => r.goneCheckedAt === now).length, 0);
+});
+
+test('markGone: 403 con l\'annuncio mostrato = vivo, il controllo va avanti (Immobiliare, 09/12)', async () => {
+  const { markGone } = await import('../src/core/gone.js');
+  const ctx = {
+    newPage: async () => ({
+      goto: async () => ({ status: () => 403 }),
+      evaluate: async (e: string) => (String(e).includes('innerText') ? 'Bilocale via Giuseppe Piazzi 16' : true),
+      waitForTimeout: async () => {},
+      close: async () => {},
+    }),
+  };
+  const list = Array.from({ length: 6 }, (_, i) => rec(`immobiliare:${i}`));
+  const now = '2026-12-09T10:00:00.000Z';
+  const gone = await markGone(ctx as never, list, now);
+  assert.equal(gone, 0);
+  assert.equal(list.filter((r) => r.goneCheckedAt === now).length, 6);
 });
 
 test('assertListingPage: annuncio tolto = GoneError (non un blocco), altri errori col codice HTTP', async () => {
