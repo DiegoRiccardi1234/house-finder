@@ -274,6 +274,7 @@ export function createSetupRouter(
           ? { maxRooms: Math.round(Number(s.maxRooms)) }
           : {}),
         ...(SEARCH_KINDS.includes(s.tipo as SearchKind) ? { tipo: s.tipo as SearchKind } : {}),
+        ...(s.contratto === 'vendita' ? { contratto: 'vendita' as const } : {}),
       });
     }
 
@@ -295,7 +296,7 @@ export function createSetupRouter(
       });
 
     // Chi cerca casa e soglia passano dallo stesso normalizzatore della lettura da disco.
-    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso, votoMinimo: b.votoMinimo, requisiti: b.requisiti, fotoExtra: b.fotoExtra });
+    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso, votoMinimo: b.votoMinimo, requisiti: b.requisiti, fotoExtra: b.fotoExtra, cercaPrivati: b.cercaPrivati, mutuo: b.mutuo });
     const profile: Profile = {
       searches,
       zones,
@@ -309,6 +310,8 @@ export function createSetupRouter(
       ...(extra.votoMinimo != null ? { votoMinimo: extra.votoMinimo } : {}),
       ...(extra.requisiti ? { requisiti: extra.requisiti } : {}),
       ...(extra.fotoExtra ? { fotoExtra: extra.fotoExtra } : {}),
+      ...(extra.cercaPrivati ? { cercaPrivati: true } : {}),
+      ...(extra.mutuo ? { mutuo: extra.mutuo } : {}),
     };
 
     // I criteri che l'AI legge prima e dopo: se cambiano, la lista si rivota (`markCriteriaChanged`).

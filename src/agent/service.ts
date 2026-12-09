@@ -55,6 +55,8 @@ export function mergeProposal(current: Profile, proposal: z.infer<typeof Profile
   if (r) out.requisiti = r;
   // Non si propone dalla chat: resta quello scelto nel profilo.
   if (current.fotoExtra) out.fotoExtra = current.fotoExtra;
+  if (current.cercaPrivati) out.cercaPrivati = true;
+  if (current.mutuo) out.mutuo = current.mutuo;
   // Una città che la proposta non nomina perde le zone, ma non l'area disegnata a mano.
   for (const prev of current.zones) {
     if ((prev.area || prev.riferimento) && !out.zones.some((z) => z.city === prev.city)) {
@@ -78,7 +80,7 @@ export const ToolSchemas = {
   housefinder_get_stats: Empty,
   housefinder_get_profile: Empty,
   housefinder_get_run: Empty,
-  housefinder_set_status: z.object({ key: Key, status: StatusSchema, requestId: RequestId }).strict(),
+  housefinder_set_status: z.object({ key: Key, status: StatusSchema, reason: z.string().max(300).optional(), requestId: RequestId }).strict(),
   housefinder_propose_profile: z.object({ profile: ProfileProposalSchema, requestId: RequestId }).strict(),
   housefinder_propose_scan: ScanProposalSchema.extend({ requestId: RequestId }),
   housefinder_get_operation: z.object({ operationId: z.string().min(1).max(100) }).strict(),
@@ -315,12 +317,12 @@ export class AgentService {
           } : null };
       }
       case 'housefinder_set_status': {
-        const { key, status, requestId } = ToolSchemas.housefinder_set_status.parse(args);
-        return this.createOperation('status', requestId, { key, status }, () => {
+        const { key, status, reason, requestId } = ToolSchemas.housefinder_set_status.parse(args);
+        return this.createOperation('status', requestId, { key, status, ...(reason ? { reason } : {}) }, () => {
           this.assertIdle();
           return this.deps.store.mutateAndSave(() => {
             const row = this.deps.store.get(key); if (!row) throw new AgentError('listing_not_found', 404);
-            const previousStatus = row.status; this.deps.store.setStatus(key, status);
+            const previousStatus = row.status; this.deps.store.setStatus(key, status, undefined, reason);
             return { key, status, previousStatus };
           });
         });

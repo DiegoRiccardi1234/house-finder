@@ -3,7 +3,10 @@ import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
-import { speseFromDesc, budgetLimits, monthlyCost } from './budget.js';
+import { speseFromDesc, budgetLimits, monthlyCost, speseMensili } from './budget.js';
+import { nearbyOf, purchaseInfo, type Comparable } from './purchase.js';
+import { haversineKm } from './geo.js';
+import { MUTUO } from '../config/profile.js';
 import { transitKey, savesOutsideArea } from './transit.js';
 import { checkRequirements } from './requirements.js';
 import { pairKey } from './walk.js';
@@ -37,7 +40,13 @@ export interface RulesResult {
   ask: number;
 }
 
-const NOT_RENTAL = /\b(vendita|in vendita|casa vacanz|affitto breve|vacanza|b&b|bed and breakfast)\b/i;
+const NOT_RENTAL = /\b(vendita|in vendita|case? vacanz\w*|affitto breve|vacanz\w*|b&b|bed and breakfast)\b/i;
+/** Per chi compra: la vendita va bene, le case vacanza no. */
+const NOT_HOME = /\b(case? vacanz\w*|affitto breve|vacanz\w*|b&b|bed and breakfast)\b/i;
+
+/** Affitto o vendita: la ricerca che l'ha trovato lo dice (`Listing.contratto`); assente = affitto. */
+export const contrattoOf = (rec: StoredListing): 'affitto' | 'vendita' => rec.listing.contratto ?? 'affitto';
+const contrattoOfSearch = (s: SearchRow): 'affitto' | 'vendita' => s.contratto ?? 'affitto';
 /**
  * Il contratto dice che è un soggiorno breve, non una casa dove vivere. Visto il 04/12: «breve
  * periodo (13-30 dicembre)» e «per brevi periodi» restavano visibili perché la tipologia diceva
@@ -174,10 +183,17 @@ export function otherCity(rec: StoredListing, searches: SearchRow[]): string | n
 export const FAKE_PRICE_BELOW = 100;
 
 /** Il prezzo del portale o del post, se è un affitto vero (il Marketplace mette 1 € per «chiedi»). */
-export function listedPrice(l: { source: string; price: number | null }): number | null {
+export function listedPrice(l: { source: string; price: number | null; contratto?: string }): number | null {
   if (l.price == null) return null;
+  if (l.contratto === 'vendita') return l.price < SALE_MIN_PRICE ? null : l.price;
   return l.source === 'fb-marketplace' && l.price < FAKE_PRICE_BELOW ? null : l.price;
 }
+
+/**
+ * Sotto questa cifra un prezzo di vendita non è il prezzo di una casa: su Subito il 09/12 «390 €» e
+ * «65 €» in vendita (un affitto nella categoria sbagliata, o le migliaia scritte senza zeri).
+ */
+export const SALE_MIN_PRICE = 10_000;
 
 /**
  * Post o commento Facebook senza un prezzo: il 06/12 Diego li ha scartati tutti a mano («ho un
@@ -210,7 +226,12 @@ export function reachable(rec: StoredListing, p: Profile, city: string | null): 
 }
 
 /** L'affitto al mese: il prezzo del portale se è vero, altrimenti quello letto dall'AI. */
-export const rentOf = (rec: StoredListing): number | null => listedPrice(rec.listing) ?? rec.fields?.prezzo ?? null;
+export const rentOf = (rec: StoredListing): number | null => {
+  const own = listedPrice(rec.listing);
+  if (own != null) return own;
+  const ai = rec.fields?.prezzo ?? null;
+  return ai != null && rec.listing.contratto === 'vendita' && ai < SALE_MIN_PRICE ? null : ai;
+};
 
 /** Le spese per il conto mensile: quelle del portale (riga COSTI), se no quelle lette dall'AI. */
 export const speseOf = (rec: StoredListing): string | null | undefined => speseFromDesc(rec.listing.desc) ?? rec.fields?.spese;
@@ -223,8 +244,16 @@ const tipoLabel = (n: number): string => (n === 1 ? 'monolocale' : n === 2 ? 'bi
  */
 export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlySet<string>, nowMs: number = Date.now()): Violation | null {
   const city = cityOf(rec, p);
-  const searches = searchesFor(city, p);
-  if (!searches.length) return null;
+  const all = searchesFor(city, p);
+  if (!all.length) return null;
+  // Solo le ricerche dello stesso contratto: un affitto per chi compra (o il contrario) non serve.
+  const contratto = contrattoOf(rec);
+  const searches = all.filter((s) => contrattoOfSearch(s) === contratto);
+  if (!searches.length) {
+    return { rule: 'tipo', reason: contratto === 'vendita' ? 'in vendita: cerchi in affitto' : 'in affitto: cerchi casa da comprare' };
+  }
+  const sale = contratto === 'vendita';
+  const notWanted = sale ? NOT_HOME : NOT_RENTAL;
   const f = rec.fields;
   const tipologia = f?.tipologia ?? null;
 
@@ -254,12 +283,12 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
     return { rule: 'citta', reason: `a ${altrove}, non a ${cercate}` };
   }
 
-  if (tipologia && NOT_RENTAL.test(tipologia)) {
-    return { rule: 'tipo', reason: `${tipologia}: non è un affitto per viverci` };
+  if (tipologia && notWanted.test(tipologia)) {
+    return { rule: 'tipo', reason: `${tipologia}: non è ${sale ? 'una casa da comprare per viverci' : 'un affitto per viverci'}` };
   }
-  const contratto = f?.tipo_contratto?.trim();
-  if (contratto && (NOT_RENTAL.test(contratto) || SHORT_STAY.test(contratto))) {
-    return { rule: 'tipo', reason: `contratto «${contratto}»: non è un affitto per viverci` };
+  const tipoContratto = sale ? null : f?.tipo_contratto?.trim();
+  if (tipoContratto && (NOT_RENTAL.test(tipoContratto) || SHORT_STAY.test(tipoContratto))) {
+    return { rule: 'tipo', reason: `contratto «${tipoContratto}»: non è un affitto per viverci` };
   }
 
   if (!searches.some(acceptsShared) && isRoomOffer(tipologia, rec.listing.title, rec.listing.desc ?? '')) {
@@ -277,7 +306,8 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
   }
 
   const price = rentOf(rec);
-  if (p.budget) {
+  // Il budget è al mese, per l'affitto: chi compra ha il tetto della ricerca.
+  if (p.budget && !sale) {
     // Col budget tutto compreso decide lui, sulle spese vere quando l'annuncio le dice.
     const limit = budgetLimits(p.budget).hard;
     const c = price != null ? monthlyCost(price, speseOf(rec), p.budget) : null;
@@ -395,15 +425,40 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   for (const rec of list) {
     if (rec.fields) rec.fields.contatto = contactOf(rec.listing, rec.fields.contatto, paid);
   }
+  // Per chi compra: i confronti di zona vengono dalle case dell'archivio con posizione precisa e m².
+  const comparables: Comparable[] = [];
+  for (const rec of list) {
+    const m2 = rec.fields?.m2 ?? rec.listing.sizeSqm ?? null;
+    const prezzo = rentOf(rec);
+    if (m2 && prezzo && rec.geo && preciseEnough(rec.geo)) comparables.push({ prezzo, m2, lat: rec.geo.lat, lng: rec.geo.lng, vendita: contrattoOf(rec) === 'vendita' });
+  }
   // Il conto al mese col budget e la distanza dal disegno: informazioni per la scheda, rifatte a ogni giro.
   for (const rec of list) {
     const area = zonesFor(cityOf(rec, p), p)?.area?.polygon;
     const km = area && area.length >= 3 && rec.geo && preciseEnough(rec.geo) && !insidePolygon(rec.geo, area) ? kmOutsidePolygon(rec.geo, area) : 0;
     if (km > STREET_MARGIN_KM) rec.outsideKm = Math.round(km * 10) / 10;
     else delete rec.outsideKm;
-    const rent = p.budget ? rentOf(rec) : null;
+    const sale = contrattoOf(rec) === 'vendita';
+    const rent = p.budget && !sale ? rentOf(rec) : null;
     if (rent != null) rec.cost = monthlyCost(rent, speseOf(rec), p.budget!);
     else delete rec.cost;
+    const prezzo = sale ? rentOf(rec) : null;
+    if (prezzo) {
+      const at = rec.geo && preciseEnough(rec.geo) ? rec.geo : null;
+      rec.purchase = purchaseInfo(
+        {
+          prezzo,
+          m2: rec.fields?.m2 ?? rec.listing.sizeSqm ?? null,
+          rendita: rec.fields?.rendita_catastale,
+          // Chi pubblica da privato vende da privato; un'agenzia può vendere per l'uno o per l'altro.
+          venditore: rec.fields?.vendita_flags?.includes('da costruttore') ? 'impresa' : rec.listing.advertiser?.company === false || rec.fields?.contatto === 'privato' ? 'privato' : null,
+          agenzia: rec.listing.advertiser?.company ?? rec.fields?.contatto === 'agenzia',
+          condominio: speseMensili(speseOf(rec)),
+        },
+        p.mutuo ?? MUTUO,
+        at ? { vendite: nearbyOf(at, comparables, true, haversineKm).filter((c) => !(c.lat === at.lat && c.lng === at.lng && c.prezzo === prezzo)), affitti: nearbyOf(at, comparables, false, haversineKm) } : null,
+      );
+    } else delete rec.purchase;
     const ask = checkRequirements(rec, p.requisiti).daChiedere;
     if (ask.length) rec.daChiedere = ask;
     else delete rec.daChiedere;

@@ -1,6 +1,6 @@
 # 🏠 House Finder
 
-> Multi-channel rental listing monitor: it collects flats from portals, classifieds and Facebook,
+> Multi-channel house listing monitor, to rent or to buy: it collects flats from portals, classifieds and Facebook,
 > lets an **LLM score each one against your own criteria**, and shows the result in a local dashboard
 > where you mark favourites, contacted and discarded. Archives and settings stay local; AI requests
 > send the selected listing context to the account or provider you explicitly configure.
@@ -60,6 +60,8 @@ visit?" verdict** — plus a dashboard to track what you already contacted or di
 
 - **Five channels, one archive** — portal emails (IMAP), Subito, Immobiliare, Idealista and Facebook
   (groups + Marketplace) are normalised into a single deduplicated store.
+- **Rent or buy** — each search is for renting or for buying. Houses for sale get an estimated
+  mortgage payment, purchase costs, cash needed and price per m² against the houses nearby.
 - **Criteria in plain language** — no rule DSL: you write what you want in `data/criteria.md`
   (budget, must-haves, neighbourhood whitelist), the model does the judging.
 - **One AI call per batch** — `scoreBatch` sends ~10 listings per request and extracts *normalised

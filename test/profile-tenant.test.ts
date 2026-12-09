@@ -197,3 +197,34 @@ test('X-Private-Count: quanti privati con i filtri di adesso, prima di premere Â
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('1.13: ricerca da comprare, mutuo e requisiti di chi compra si salvano; la proposta dell\'agente li tiene', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hf-113-'));
+  await mkdir(join(dir, 'local'), { recursive: true });
+  const prev = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  invalidateProfile();
+  try {
+    const store = await ListingStore.load(join(dir, 'listings.json'));
+    const app = createApp({ store, stateDir: dir });
+    const res = await request(app).put('/api/config/profile').send({
+      searches: [{ id: 'c', city: 'torino', label: 'Torino Â· bilocale da comprare', maxPrice: 200000, contratto: 'vendita' }],
+      zones: [], musts: [], notes: '',
+      mutuo: { anticipoPct: 30, tasso: 2.85, anni: 30, primaCasa: false },
+      requisiti: { escludiAste: true, escludiOccupato: true },
+    });
+    assert.equal(res.status, 200);
+    const back = (await request(app).get('/api/config/profile')).body.profile as Profile;
+    assert.equal(back.searches[0]!.contratto, 'vendita');
+    assert.deepEqual(back.mutuo, { anticipoPct: 30, tasso: 2.85, anni: 30, primaCasa: false });
+    assert.deepEqual(back.requisiti, { escludiAste: true, escludiOccupato: true });
+    const merged = mergeProposal(back, { searches: back.searches, zones: [], musts: [], notes: '' });
+    assert.deepEqual(merged.mutuo, back.mutuo);
+    assert.equal(ProfileProposalSchema.parse({ searches: back.searches, zones: [], musts: [], notes: '' }).searches[0]!.contratto, 'vendita');
+    assert.equal(normalizeProfile({ searches: [], mutuo: { anticipoPct: 120, tasso: 3, anni: 25, primaCasa: true } }).mutuo, undefined);
+  } finally {
+    process.env.DATA_DIR = prev;
+    invalidateProfile();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

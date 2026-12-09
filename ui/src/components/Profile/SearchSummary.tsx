@@ -64,7 +64,7 @@ export function SearchSummary({
               {searches.map((s, i) => (
                 <li key={s.id || i} className="flex justify-between gap-4 tabular-nums">
                   <span className="truncate">{s.label}</span>
-                  <span className="shrink-0 font-semibold">≤ {s.maxPrice} €</span>
+                  <span className="shrink-0 font-semibold">≤ {s.contratto === 'vendita' ? `${s.maxPrice.toLocaleString('it-IT')} €` : `${s.maxPrice} €/mese`}</span>
                 </li>
               ))}
             </ul>

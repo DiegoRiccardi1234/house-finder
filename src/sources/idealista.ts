@@ -195,10 +195,12 @@ export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string 
    * Il filtro si mette solo per un numero di locali preciso: più valori insieme non sono provati.
    */
   pageUrl(p: SearchProfile, n: number) {
-    const base = `https://www.idealista.it/${cityPath(p.city, 'idealista')}`;
+    const base = `https://www.idealista.it/${cityPath(p.city, 'idealista', p.contratto)}`;
     const filters = [p.maxPrice ? `con-prezzo_${p.maxPrice}` : null, roomsSlug(p)].filter(Boolean).join(',');
     const page = n > 1 ? `lista-${n}.htm` : '';
-    return `${base}${filters ? `${filters}/` : ''}${page}?ordine=pubblicazione-desc`;
+    // `da-privati-asc` (verificato dal vivo il 09/12): prima i privati, poi le agenzie; ci si ferma alla
+    // prima pagina con un'agenzia (`stopWhen`).
+    return `${base}${filters ? `${filters}/` : ''}${page}?ordine=${p.privati ? 'da-privati-asc' : 'pubblicazione-desc'}`;
   },
 
   async fetch(p, ctx, opts) {

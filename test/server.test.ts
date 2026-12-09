@@ -469,3 +469,19 @@ test('POST /api/listings/add: link riconosciuto parte come una scansione; altri 
     await pending;
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('PATCH status: motivo dello scarto salvato, proposta di criterio, tolto se la rimetti', async () => {
+  const { dir, app } = await setup();
+  const res = await request(app).patch('/api/listings/immobiliare:1/status').send({ status: 'dismissed', reason: 'doccia in cucina' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.manualReason, 'doccia in cucina');
+  assert.equal(res.body.suggestion?.kind, 'must');
+  const reloaded = await ListingStore.load(join(dir, 'listings.json'));
+  assert.equal(reloaded.get('immobiliare:1')?.manualReason, 'doccia in cucina');
+  assert.equal((reloaded.get('immobiliare:1') as { suggestion?: unknown } | undefined)?.suggestion, undefined, 'la proposta non entra in archivio');
+  const back = await request(app).patch('/api/listings/immobiliare:1/status').send({ status: 'new' });
+  assert.equal(back.body.manualReason, undefined);
+  const long = await request(app).patch('/api/listings/immobiliare:1/status').send({ status: 'dismissed', reason: 'x'.repeat(301) });
+  assert.equal(long.status, 400);
+  await rm(dir, { recursive: true, force: true });
+});

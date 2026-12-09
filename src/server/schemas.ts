@@ -20,6 +20,7 @@ export const SearchProfileSchema = z.object({
   minRooms: z.number().int().positive().optional(),
   maxRooms: z.number().int().positive().optional(),
   tipo: z.enum(['monolocale', 'stanza', 'bilocale', 'trilocale', 'quattro', 'condivisa', 'qualsiasi']).optional(),
+  contratto: z.enum(['affitto', 'vendita']).optional(),
 });
 export const SearchesSchema = z.array(SearchProfileSchema);
 
@@ -40,6 +41,8 @@ export const FbConfigSchema = z.object({
 export const NoteBodySchema = z.object({ text: z.string().max(2000) }).strict();
 export const AddListingSchema = z.object({ url: z.string().min(8).max(2000) }).strict();
 export const StatusSchema = z.enum(['new', 'favorite', 'dismissed', 'contacted']);
+/** Motivo facoltativo di uno scarto a mano (1.12.0). */
+export const ReasonSchema = z.string().max(300).optional().nullable();
 export const RunBodySchema = z.object({
   channels: z.array(z.enum(['email', 'subito', 'immobiliare', 'idealista', 'facebook'])).min(1),
 });

@@ -12,6 +12,7 @@ import type {
   JobState,
   RunEsito,
   RunSummary,
+  CriterionSuggestion,
 } from './types';
 
 /** Ritarda un valore: evita una fetch per ogni tasto digitato nella ricerca. */
@@ -292,15 +293,18 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
 
   const refresh = useCallback(() => setManual((n) => n + 1), []);
 
-  const setStatus = useCallback(async (key: string, status: ListingStatus) => {
+  /** Ritorna la proposta di criterio che il server ricava dal motivo, se c'è. */
+  const setStatus = useCallback(async (key: string, status: ListingStatus, reason?: string): Promise<CriterionSuggestion | null> => {
     setActionError(null);
     try {
-      const updated = await api.setStatus(key, status);
+      const { suggestion, ...updated } = await api.setStatus(key, status, reason);
       // La PATCH restituisce il record salvato: distanza e minuti sono calcolati solo in lettura, si conservano.
       setItems((prev) => prev.map((r) => (r.key === key ? { ...updated, distanceKm: r.distanceKm, walkMin: r.walkMin, walkEstimated: r.walkEstimated } : r)));
       onChanged?.();
+      return suggestion ?? null;
     } catch (e) {
       setActionError((e as Error).message);
+      return null;
     }
   }, [onChanged]);
 

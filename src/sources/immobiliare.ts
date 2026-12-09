@@ -126,13 +126,16 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
   name: 'immobiliare',
 
   buildUrl(p) {
-    const base = `https://www.immobiliare.it/${cityPath(p.city, 'immobiliare')}`;
+    const base = `https://www.immobiliare.it/${cityPath(p.city, 'immobiliare', p.contratto)}`;
     const q = new URLSearchParams({ criterio: 'dataModifica', ordine: 'desc' });
     if (p.maxPrice) q.set('prezzoMassimo', String(p.maxPrice));
     // Verificato dal vivo (26/11): con 1-2 locali i risultati di Torino ≤700 € passano da 682 a 495,
     // tutti mono/bilo. Una pagina di 25 annunci ne contiene così molti più di utili.
     if (p.minRooms) q.set('localiMinimo', String(p.minRooms));
     if (p.maxRooms) q.set('localiMassimo', String(p.maxRooms));
+    // Verificato dal vivo il 09/12: `noAgenzie=1` mette i privati in testa, poi le agenzie (non le
+    // toglie). La scansione si ferma alla prima pagina con un'agenzia (`stopWhen`).
+    if (p.privati) q.set('noAgenzie', '1');
     return `${base}?${q.toString()}`;
   },
 

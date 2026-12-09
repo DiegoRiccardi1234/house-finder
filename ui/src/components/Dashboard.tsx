@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useListings } from '../hooks';
 import { api } from '../api';
-import type { ChannelMeta, CityOption, ListingFilters, Profile, SearchProfile } from '../types';
+import type { ChannelMeta, CityOption, CriterionSuggestion, ListingFilters, Profile, SearchProfile } from '../types';
+import { CriterionPrompt } from './CriterionPrompt';
 import { FilterBar } from './FilterBar';
 import { ListingCard } from './ListingCard';
 import { AddListing } from './AddListing';
@@ -27,6 +28,7 @@ export const DEFAULT_FILTERS: ListingFilters = {
   q: '',
   arredato: '',
   soloPrivati: false,
+  contratto: '',
   priceMin: '',
   priceMax: '',
   sqmMin: '',
@@ -79,6 +81,8 @@ export function Dashboard({
   onAddListing: (url: string) => Promise<string | null>;
 }) {
   const { items, autoDismissed, total, privateCount, loading, error, actionError, refresh, setStatus, setNote } = useListings(filters, refreshToken, onArchiveChanged);
+  // Dopo uno scarto col motivo: il criterio da proporre (vedi `CriterionPrompt`).
+  const [suggestion, setSuggestion] = useState<CriterionSuggestion | null>(null);
   const [searches, setSearches] = useState<SearchProfile[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [cities, setCities] = useState<CityOption[]>([]);
@@ -122,6 +126,7 @@ export function Dashboard({
       )}
       {!runSynchronized && <p role="status" className="text-xs text-muted">Sincronizzo lo stato della scansione…</p>}
       {actionError && <Alert tone="warn" title="Stato non aggiornato">{actionError}</Alert>}
+      {suggestion && <CriterionPrompt key={suggestion.label} suggestion={suggestion} onDone={() => setSuggestion(null)} />}
       {profile && profile.searches.length > 0 && <AddListing onAdd={onAddListing} busy={runRunning} onGoToRun={onGoToRun} />}
       {haAnnunci && (
         <div className="flex flex-col gap-3">
@@ -217,7 +222,10 @@ export function Dashboard({
               <ListingCard
                 key={rec.key}
                 rec={rec}
-                onStatus={setStatus}
+                onStatus={async (key, status, reason) => {
+                  const s = await setStatus(key, status, reason);
+                  if (s) setSuggestion(s);
+                }}
                 onNote={setNote}
                 statusDisabled={runRunning || !runSynchronized}
                 refLabel={refOf(rec.city)?.label}

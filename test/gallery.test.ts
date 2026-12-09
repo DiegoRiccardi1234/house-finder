@@ -63,6 +63,8 @@ test('profilo: fotoExtra facoltativo, valori fuori misura ignorati', () => {
   assert.equal(cleanFotoExtra({ soglia: 170, max: 8 }), null);
   assert.equal(cleanFotoExtra(null), null);
   assert.equal(normalizeProfile({ searches: [] }).fotoExtra, undefined);
+  assert.equal(normalizeProfile({ searches: [], cercaPrivati: true }).cercaPrivati, true);
+  assert.equal(normalizeProfile({ searches: [], cercaPrivati: 'sì' as never }).cercaPrivati, undefined);
 });
 
 test('Subito: tutte le foto dell\'elenco e la scheda (arredato, piano)', () => {

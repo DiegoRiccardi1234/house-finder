@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import type { Budget, CityZones, Commute, Landmark, LatLng, Profile, Requisiti, SearchKind, SearchRow, Tenant } from '../types';
+import type { Budget, CityZones, Commute, Landmark, LatLng, Mutuo, Profile, Requisiti, SearchKind, SearchRow, Tenant } from '../types';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card, CardHeader } from '../ui/Card';
@@ -178,18 +178,56 @@ function LineeInput({ value, onChange, ...a }: { value: string[]; onChange: (l: 
   return <Input {...a} value={testo} placeholder="tram 10" onChange={(e) => setTesto(e.target.value)} onBlur={() => { const l = linee(testo); setTesto(l.join(', ')); onChange(l); }} />;
 }
 
-function RequisitiFields({ value, onChange }: { value: Requisiti | null; onChange: (r: Requisiti | null) => void }) {
+function RequisitiFields({ value, onChange, affitto, acquisto }: { value: Requisiti | null; onChange: (r: Requisiti | null) => void; affitto: boolean; acquisto: boolean }) {
   const r = value ?? {};
   const set = (patch: Requisiti) => {
     const next = { ...r, ...patch };
-    onChange(next.arredato || next.escludiSeminterrato ? next : null);
+    onChange(Object.values(next).some(Boolean) ? next : null);
   };
   return (
     <div className="flex flex-col gap-2 border-b border-hair pb-3">
-      <Toggle on={r.arredato === 'obbligatorio'} onChange={(on) => set({ arredato: on ? 'obbligatorio' : null })} label="Solo case arredate" />
+      {affitto && <Toggle on={r.arredato === 'obbligatorio'} onChange={(on) => set({ arredato: on ? 'obbligatorio' : null })} label={acquisto ? 'Solo case arredate (affitto)' : 'Solo case arredate'} />}
       <Toggle on={!!r.escludiSeminterrato} onChange={(on) => set({ escludiSeminterrato: on || null })} label="Niente seminterrati" />
+      {acquisto && (
+        <>
+          <Toggle on={!!r.escludiAste} onChange={(on) => set({ escludiAste: on || null })} label="Niente aste" />
+          <Toggle on={!!r.escludiNudaProprieta} onChange={(on) => set({ escludiNudaProprieta: on || null })} label="Niente nuda proprietà" />
+          <Toggle on={!!r.escludiOccupato} onChange={(on) => set({ escludiOccupato: on || null })} label="Niente case vendute occupate o affittate" />
+        </>
+      )}
       <p className="text-xs text-muted">
         Si scartano solo le case che scrivono il contrario. Se l'annuncio non lo dice, la casa resta con l'etichetta «da chiedere».
+      </p>
+    </div>
+  );
+}
+
+const MUTUO_DEFAULT: Mutuo = { anticipoPct: 20, tasso: 3, anni: 25, primaCasa: true };
+
+/** Il mutuo dei conti sulle schede di chi compra: rata, costi, contanti da avere. Solo stime. */
+function MutuoFields({ value, onChange }: { value: Mutuo | null; onChange: (m: Mutuo | null) => void }) {
+  const m = value ?? MUTUO_DEFAULT;
+  const set = (patch: Partial<Mutuo>) => {
+    const next = { ...m, ...patch };
+    const same = (Object.keys(MUTUO_DEFAULT) as (keyof Mutuo)[]).every((k) => next[k] === MUTUO_DEFAULT[k]);
+    onChange(same ? null : next);
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap gap-3">
+        <Field label="Anticipo (%)">
+          {(a) => <Input {...a} type="number" min={0} max={100} step={5} value={m.anticipoPct} onChange={(e) => set({ anticipoPct: Number(e.target.value) })} className="w-24" />}
+        </Field>
+        <Field label="Tasso annuo (%)">
+          {(a) => <Input {...a} type="number" min={0} max={20} step={0.1} value={m.tasso} onChange={(e) => set({ tasso: Number(e.target.value) })} className="w-24" />}
+        </Field>
+        <Field label="Anni">
+          {(a) => <Input {...a} type="number" min={1} max={40} step={1} value={m.anni} onChange={(e) => set({ anni: Number(e.target.value) })} className="w-24" />}
+        </Field>
+      </div>
+      <Toggle on={m.primaCasa} onChange={(primaCasa) => set({ primaCasa })} label="Prima casa (imposte ridotte)" />
+      <p className="text-xs text-faint">
+        Servono ai conti sulla scheda: rata, imposte, notaio, agenzia, contanti da avere. Sono stime: il notaio e la banca ti diranno le cifre vere.
       </p>
     </div>
   );
@@ -409,15 +447,17 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
   };
 
   /** L'etichetta si ricalcola da città e taglio: era un campo da inventare, non è più chiesta. */
-  const etichetta = (city: string, tipo: SearchKind): string =>
-    `${etichettaCitta(city)} · ${TIPI.find((t) => t.id === tipo)?.label.toLowerCase() ?? 'casa'}`;
+  const etichetta = (city: string, tipo: SearchKind, contratto?: SearchRow['contratto']): string =>
+    `${etichettaCitta(city)} · ${TIPI.find((t) => t.id === tipo)?.label.toLowerCase() ?? 'casa'}${contratto === 'vendita' ? ' da comprare' : ''}`;
+  const affitto = p.searches.some((r) => r.contratto !== 'vendita');
+  const acquisto = p.searches.some((r) => r.contratto === 'vendita');
 
   const setRiga = (i: number, patch: Partial<SearchRow>): void =>
     set({
       searches: p.searches.map((r, j) => {
         if (j !== i) return r;
         const next = { ...r, ...patch };
-        return { ...next, label: etichetta(next.city, tipoDi(next)) };
+        return { ...next, label: etichetta(next.city, tipoDi(next), next.contratto) };
       }),
     });
 
@@ -431,7 +471,7 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
         return {
           ...rest,
           tipo,
-          label: etichetta(row.city, tipo),
+          label: etichetta(row.city, tipo, row.contratto),
           ...(t.minRooms != null ? { minRooms: t.minRooms } : {}),
           ...(t.maxRooms != null ? { maxRooms: t.maxRooms } : {}),
         };
@@ -565,7 +605,25 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
         }
       >
         {p.searches.map((r, i) => (
-          <div key={i} className="grid grid-cols-1 items-end gap-3 border-b border-hair pb-3 last:border-0 last:pb-0 md:grid-cols-[1.2fr_1.2fr_auto_auto]">
+          <div key={i} className="grid grid-cols-1 items-end gap-3 border-b border-hair pb-3 last:border-0 last:pb-0 md:grid-cols-[auto_1.2fr_1.2fr_auto_auto]">
+            <Field label="Per">
+              {(a) => (
+                <Select
+                  {...a}
+                  value={r.contratto ?? 'affitto'}
+                  onChange={(e) => {
+                    const vendita = e.target.value === 'vendita';
+                    // Il tetto cambia unità: €/mese ↔ prezzo della casa. Un numero dell'altra unità non ha senso.
+                    const { contratto: _c, ...rest } = r;
+                    const next: SearchRow = vendita ? { ...rest, contratto: 'vendita', maxPrice: r.contratto === 'vendita' ? r.maxPrice : 200000 } : { ...rest, maxPrice: r.contratto === 'vendita' ? 700 : r.maxPrice };
+                    set({ searches: p.searches.map((x, j) => (j === i ? { ...next, label: etichetta(next.city, tipoDi(next), next.contratto) } : x)) });
+                  }}
+                >
+                  <option value="affitto">Affitto</option>
+                  <option value="vendita">Comprare</option>
+                </Select>
+              )}
+            </Field>
             <Field label="Città">
               {(a) => <CityPicker {...a} value={r.city} onChange={(city) => setRiga(i, { city })} />}
             </Field>
@@ -576,8 +634,8 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
                 </Select>
               )}
             </Field>
-            <Field label="Al massimo (€/mese)">
-              {(a) => <Input {...a} type="number" min={1} step={10} value={r.maxPrice} onChange={(e) => setRiga(i, { maxPrice: Number(e.target.value) })} className="w-32" />}
+            <Field label={r.contratto === 'vendita' ? 'Prezzo massimo (€)' : 'Al massimo (€/mese)'}>
+              {(a) => <Input {...a} type="number" min={1} step={r.contratto === 'vendita' ? 5000 : 10} value={r.maxPrice} onChange={(e) => setRiga(i, { maxPrice: Number(e.target.value) })} className="w-32" />}
             </Field>
             <Button size="sm" variant="ghost" onClick={() => set({ searches: p.searches.filter((_, j) => j !== i) })}>Togli</Button>
           </div>
@@ -601,10 +659,20 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
       </Section>
 
       <Section title="Requisiti, voto minimo e foto" intro="Regole che l'app applica da sola, senza aspettare l'AI. Tutto il resto (piano, ascensore, balcone) lo giudica l'AI insieme alla casa.">
-        <RequisitiFields value={p.requisiti ?? null} onChange={(requisiti) => set({ requisiti })} />
+        <RequisitiFields value={p.requisiti ?? null} onChange={(requisiti) => set({ requisiti })} affitto={affitto || !acquisto} acquisto={acquisto} />
         <VotoMinimoField value={p.votoMinimo ?? null} onChange={(votoMinimo) => set({ votoMinimo })} />
-        <FotoExtraField value={p.fotoExtra ?? null} onChange={(fotoExtra) => set({ fotoExtra })} />
+        <FotoExtraField value={p.fotoExtra ?? null} onChange={(fotoExtra) => set({ fotoExtra: fotoExtra ?? undefined })} />
+        <div className="flex flex-col gap-1">
+          <Toggle on={!!p.cercaPrivati} onChange={(on) => set({ cercaPrivati: on ? true : undefined })} label="Cerca anche fra i soli privati" />
+          <p className="text-xs text-faint">Una ricerca in più su Subito, Immobiliare e Idealista con i soli annunci dei privati: trova quelli che fra le agenzie finiscono in fondo. La scansione dura un po' di più.</p>
+        </div>
       </Section>
+
+      {acquisto && (
+        <Section title="Mutuo" intro="Per i conti sulle case da comprare. Facoltativo: senza, l'app usa 20% di anticipo, 3% di tasso, 25 anni, prima casa.">
+          <MutuoFields value={p.mutuo ?? null} onChange={(mutuo) => set({ mutuo: mutuo ?? undefined })} />
+        </Section>
+      )}
 
       <Section title="Irrinunciabili" intro="Quello su cui non transigi: l'AI penalizza forte chi non li rispetta.">
         <ul className="flex flex-col gap-2">

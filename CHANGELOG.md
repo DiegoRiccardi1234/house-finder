@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-09
+
+### Added
+- Buying a house, not only renting: each search can be "Affitto" or "Comprare". A buy search reads
+  the sale pages of Subito, Immobiliare and Idealista, and its limit is the price of the house.
+- On every house for sale, estimated by the app: the monthly mortgage payment, the cash needed
+  (down payment plus purchase costs), the purchase costs one by one (taxes, mortgage tax, notary,
+  agency), the price per m² against the houses for sale nearby (at least 8, asking prices), what a
+  similar house rents for in the same area, and price drops since the app first saw the listing.
+  Tax rates as of December 2026: 2% / 9% of the cadastral value from a private seller (minimum
+  1,000 €), 4% / 10% VAT from a builder, 0.25% / 2% on the mortgage. The under-36 exemptions ended
+  in 2024 and are not applied.
+- Mortgage settings in the profile (down payment, rate, years, first home), and requirements for
+  buyers: no auctions, no bare ownership, no houses sold occupied. Like the others, they dismiss a
+  house only when the listing says so.
+- The AI reads, for houses for sale, the cadastral income, the building year and the warning signs
+  (auction, bare ownership, occupied, extraordinary condominium costs, non-compliance, builder), and
+  scores with a separate grid. Missing energy class, year or cadastral income become "to ask".
+- "Tutte / Affitto / Da comprare" in the list, when the searches have both.
+- Facebook groups: "vendo appartamento" posts are kept for whoever is buying; "vendo divano" never.
+- "Search private listings too": one extra search per portal with private listings only (Subito
+  filters them; Immobiliare and Idealista put them first, and reading stops at the first agency).
+- Dismissing a house asks why, optionally: quick reasons or your own words. The reason stays on the
+  card, and the app offers to add it to your criteria (a requirement when there is one, otherwise a
+  must-have). Nothing is saved until you confirm.
+
+### Fixed
+- "Casa vacanze" listings were not recognised as holiday homes.
+- The profile statistics average only rents, not house prices.
+
 ## [1.12.0] - 2026-12-09
 
 ### Added

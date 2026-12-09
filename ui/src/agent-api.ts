@@ -4,7 +4,7 @@ export interface Connection { id: string; label: string; kind: 'codex' | 'claude
   reasoning?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'; provider?: string; baseUrl?: string; vision: boolean; enabled: boolean; hasKey?: boolean }
 export interface Connections { version: 1; connections: Connection[]; tasks: Partial<Record<AiTask, { connectionId: string; fallbackIds: string[] }>> }
 export interface Proposal { id: string; kind: string; state: string; payload: unknown; createdAt: string; error?: string }
-export interface ChatContext { capturedAt: string; profile: { searches: { label: string; maxPrice: number }[] }; stats: { total: number }; listings: { key: string; title: string; url: string; price: number | null; zone: string | null; description: string; score: number | null }[] }
+export interface ChatContext { capturedAt: string; profile: { searches: { label: string; maxPrice: number; contratto?: string }[] }; stats: { total: number }; listings: { key: string; title: string; url: string; price: number | null; zone: string | null; description: string; score: number | null }[] }
 export interface ChatThread { id: string; title: string; createdAt: string; updatedAt: string; messages: { id: string; role: 'user' | 'assistant'; content: string; createdAt: string; context?: ChatContext }[]; busy?: boolean; lastError?: string }
 
 let session: Promise<string> | null = null;

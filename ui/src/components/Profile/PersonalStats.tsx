@@ -70,9 +70,9 @@ export function PersonalStats({
           sub={stats.scored ? `${stats.worthVisit} da visitare secondo l'AI` : 'nessun voto ancora'}
         />
         <Stat
-          label="prezzo medio"
+          label="affitto medio"
           value={stats.avgPrice != null ? `${stats.avgPrice} €` : '—'}
-          sub={`su ${stats.withPrice} annunci con prezzo`}
+          sub={`su ${stats.withPrice} affitti con prezzo`}
         />
         <Stat
           label="ultimo aggiornamento"

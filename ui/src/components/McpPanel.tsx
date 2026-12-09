@@ -12,14 +12,14 @@ import { Card, CardHeader } from '../ui/Card';
  */
 
 function ProposalSummary({ proposal }: { proposal: Proposal }) {
-  const p = proposal.payload as { channels?: string[]; searches?: { label: string; city: string; maxPrice: number; minRooms?: number; maxRooms?: number }[];
+  const p = proposal.payload as { channels?: string[]; searches?: { label: string; city: string; maxPrice: number; minRooms?: number; maxRooms?: number; contratto?: string }[];
     zones?: { city: string; keep: string[]; avoid: string[] }[]; musts?: string[]; notes?: string;
     budget?: { totale: number; utenze: number; tolleranza: number } | null;
     commute?: { aPiediMax: number; mezziMax: number; cambiMax: number; arrivo: string } | null; ingresso?: string | null };
   if (proposal.kind === 'scan') return <p className="my-3 text-sm">Raccogliere annunci dalle fonti: {p.channels?.join(', ')}. La proposta non esegue valutazioni AI.</p>;
   return (
     <div className="my-3 space-y-2 text-sm">
-      {p.searches?.map((search, i) => <p key={i}><b>{search.label || search.city}</b>: fino a {search.maxPrice} €/mese, locali {search.minRooms ?? 'qualsiasi'} – {search.maxRooms ?? 'senza massimo'}.</p>)}
+      {p.searches?.map((search, i) => <p key={i}><b>{search.label || search.city}</b>: fino a {search.contratto === 'vendita' ? `${search.maxPrice} €` : `${search.maxPrice} €/mese`}, locali {search.minRooms ?? 'qualsiasi'} – {search.maxRooms ?? 'senza massimo'}.</p>)}
       {p.zones?.map((zone, i) => <p key={i}>{zone.city}: preferiti {zone.keep.join(', ') || 'nessuna preferenza'}; da evitare {zone.avoid.join(', ') || 'nessuna esclusione'}.</p>)}
       <p>Requisiti: {p.musts?.join('; ') || 'nessuno'}</p>
       <p className="whitespace-pre-wrap break-words">Note: {p.notes || 'nessuna'}</p>

@@ -100,7 +100,7 @@ export default function App() {
       <header className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-hair pb-4">
         <div>
           <Kicker as="div" tone="accent">
-            monitor affitti
+            monitor case
           </Kicker>
           <h1 className="text-2xl text-ink">House&nbsp;Finder</h1>
         </div>

@@ -203,6 +203,19 @@ const SEEKING_HOME =
   /\b(?:(?:sto|stiamo|stanno)\s+cercando|cerchiamo)\b[^.!?\n]{0,40}?\b(?:casa|appartament|stanz|camer|posto\s*letto|monolocal|bilocal|trilocal|alloggio|sistemazion)/i;
 // Vendita (arredamento, ecc.), non affitto.
 const SALE = /\bvendo\b|vendesi|in vendita|\bvend[eo]\b/i;
+// Vendita di una casa (non di un divano): conta solo per chi cerca casa da comprare (1.13.0).
+// La casa subito dopo il verbo (al massimo due parole in mezzo: «vendo splendido appartamento»), o
+// «… in vendita» subito dopo la casa: «vendo divano e armadio del bilocale» resta una vendita di mobili.
+const HOME_WORD = String.raw`(?:casa|appartament|monolocal|bilocal|trilocal|quadrilocal|villa|villett|attico|mansard|alloggio|immobile)\w*`;
+const SALE_HOME = new RegExp(
+  String.raw`\b(?:vendo|vendesi|vende|vendiamo)\s+(?:\S+\s+){0,2}?${HOME_WORD}|\b${HOME_WORD}\s+(?:\S+\s+){0,3}?in vendita\b`,
+  'i',
+);
+
+/** Un post che vende una casa. */
+export function isSaleOffer(text: string): boolean {
+  return SALE_HOME.test(stripFbChrome(text));
+}
 
 /**
  * L'article (post o commento) è una vera OFFERTA di casa/stanza in affitto?
@@ -210,11 +223,12 @@ const SALE = /\bvendo\b|vendesi|in vendita|\bvend[eo]\b/i;
  * ("sono interessato per la stanza", "è ancora disponibile?"), VENDITE ("Vendo arredamento") e i
  * non-affitti del Marketplace ("Cucina con elettrodomestici").
  */
-export function looksLikeListing(text: string): boolean {
+export function looksLikeListing(text: string, wantsSale = false): boolean {
   const t = stripFbChrome(text).toLowerCase();
   if (t.length < 15) return false;
   if (!DWELLING.test(t)) return false;
-  if (SALE.test(t)) return false;
+  // Chi compra tiene le case in vendita; tutti scartano le vendite di mobili.
+  if (SALE.test(t) && !(wantsSale && SALE_HOME.test(t))) return false;
   if (DEMAND.test(t)) return false;
   if (SEEKING_HOME.test(t)) return false;
   return true;

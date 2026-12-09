@@ -256,7 +256,13 @@ export class UnknownCityError extends Error {
  * `https://www.subito.it/undefined`: meglio una scansione che si ferma dicendo perché di una
  * che gira a vuoto e non trova niente.
  */
-export function cityPath(slug: string, portal: 'subito' | 'immobiliare' | 'idealista'): string {
+export function cityPath(slug: string, portal: 'subito' | 'immobiliare' | 'idealista', contratto: 'affitto' | 'vendita' = 'affitto'): string {
+  const path = rentPath(slug, portal);
+  // Verificato dal vivo il 09/12: stessi indirizzi con «vendita» al posto di «affitto», su tutti e tre.
+  return contratto === 'vendita' ? path.replace(/affitto/, 'vendita') : path;
+}
+
+function rentPath(slug: string, portal: 'subito' | 'immobiliare' | 'idealista'): string {
   const c = findCity(slug);
   if (!c) throw new UnknownCityError(slug);
   const custom = c.override?.[portal];

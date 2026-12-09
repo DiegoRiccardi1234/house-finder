@@ -138,6 +138,47 @@ function galleryLabel(g: { photos: number; plans: number }): string {
   return `${g.photos} foto${plans} viste`;
 }
 
+/** Motivi rapidi: i difetti che l'app sa trasformare in un criterio (`core/suggest.ts`). */
+const QUICK_REASONS = ['Doccia in cucina', 'Open space', 'Non arredata', 'Da ristrutturare', 'Zona', 'Prezzo'];
+
+/** «Perché la scarti?»: facoltativo. Col motivo l'app può proporre di aggiungerlo ai tuoi criteri. */
+function DismissReason({ onDismiss, onCancel }: { onDismiss: (reason?: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState('');
+  return (
+    <div className="flex flex-col gap-2 rounded-[var(--radius-btn)] border border-line bg-surface-2 p-3">
+      <p className="text-sm text-ink-soft">Perché la scarti? <span className="text-faint">(facoltativo)</span></p>
+      <div className="flex flex-wrap gap-1.5">
+        {QUICK_REASONS.map((q) => (
+          <button key={q} type="button" onClick={() => onDismiss(q)} className="rounded-full border border-line bg-surface-hi px-2.5 py-0.5 text-xs text-ink-soft hover:border-accent hover:text-accent">
+            {q}
+          </button>
+        ))}
+      </div>
+      <form
+        className="flex gap-1.5"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onDismiss(text.trim() || undefined);
+        }}
+      >
+        <input
+          value={text}
+          maxLength={300}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Oppure scrivilo"
+          aria-label="Motivo dello scarto"
+          className="min-w-0 flex-1 rounded-[var(--radius-btn)] border border-line bg-surface-hi px-2 py-1 text-sm"
+        />
+        <button type="submit" className="rounded-[var(--radius-btn)] bg-surface-3 px-2.5 py-1 text-xs text-ink hover:bg-surface-hi">Scarta</button>
+      </form>
+      <div className="flex gap-3 text-xs">
+        <button type="button" className="text-muted underline-offset-2 hover:underline" onClick={() => onDismiss()}>Scarta senza motivo</button>
+        <button type="button" className="text-muted underline-offset-2 hover:underline" onClick={onCancel}>Annulla</button>
+      </div>
+    </div>
+  );
+}
+
 const CHANNEL_LABEL: Record<string, string> = {
   email: 'Email',
   immobiliare: 'Immobiliare',
@@ -168,6 +209,47 @@ const STATUS_ACTIONS:{ status: ListingStatus; label: string; on: string }[] = [
   { status: 'dismissed', label: 'Scarta', on: 'bg-surface-hi text-muted border border-line' },
 ];
 
+const eur = (n: number): string => n.toLocaleString('it-IT');
+
+/** I conti di chi compra: rata e contanti in vista, il dettaglio a richiesta. Tutto stimato. */
+function PurchaseBox({ rec }: { rec: StoredListing }) {
+  const p = rec.purchase!;
+  const c = p.costi;
+  const price = rec.listing.price;
+  const drop = rec.firstPrice != null && price != null && price < rec.firstPrice ? rec.firstPrice - price : 0;
+  const flags = rec.fields?.vendita_flags ?? [];
+  return (
+    <div className="flex flex-col gap-1 text-sm tabular-nums text-ink-soft">
+      <p>
+        Rata ≈ {eur(p.rata)} €/mese{p.condominio != null ? ` + ${p.condominio} € condominio` : ''} · contanti ≈ {eur(p.contanti)} €
+      </p>
+      <div className="flex flex-wrap gap-1.5">
+        {p.perM2 && (
+          <Badge tone={p.perM2.diffPct <= -5 ? 'ok' : p.perM2.diffPct >= 10 ? 'warn' : 'neutral'}>
+            {eur(p.perM2.own)} €/m² · {p.perM2.diffPct > 0 ? '+' : ''}{p.perM2.diffPct}% sulla zona
+          </Badge>
+        )}
+        {drop > 0 && <Badge tone="ok">ribassata di {eur(drop)} €</Badge>}
+        {flags.map((f) => <Badge key={f} tone="warn">{f}</Badge>)}
+      </div>
+      <details className="text-xs text-muted">
+        <summary className="cursor-pointer">Costi d'acquisto stimati ≈ {eur(c.totale)} €</summary>
+        <ul className="mt-1 flex flex-col gap-0.5">
+          <li>Imposte: {c.imposte != null ? `${eur(c.imposte)} €` : 'da calcolare'}</li>
+          {c.impostaMutuo > 0 && <li>Imposta sul mutuo: {eur(c.impostaMutuo)} €</li>}
+          <li>Notaio (stima): {eur(c.notaio)} €</li>
+          {c.agenzia > 0 && <li>Agenzia (3% + IVA, trattabile): {eur(c.agenzia)} €</li>}
+          <li>Mutuo: {eur(p.prestito)} €</li>
+          {p.perM2 && <li>Zona: mediana {eur(p.perM2.zona)} €/m² su {p.perM2.confronti} case in vendita vicine (prezzi chiesti, non di vendita)</li>}
+          {p.affittoZona && <li>Una casa così in affitto qui: ≈ {eur(p.affittoZona.mensile)} €/mese ({p.affittoZona.confronti} affitti vicini)</li>}
+          {c.note.map((n) => <li key={n}>⚠ {n}</li>)}
+          <li>Da chiedere sempre: spese straordinarie già deliberate, conformità urbanistica e catastale, APE.</li>
+        </ul>
+      </details>
+    </div>
+  );
+}
+
 function meta(rec: StoredListing): string {
   const l = rec.listing;
   const f = rec.fields;
@@ -175,7 +257,7 @@ function meta(rec: StoredListing): string {
   const sqm = l.sizeSqm ?? f?.m2 ?? null;
   const rooms = f?.locali ?? l.rooms ?? null;
   const parts: string[] = [];
-  if (price != null) parts.push(`€${price}/mese`);
+  if (price != null) parts.push(l.contratto === 'vendita' ? `€${eur(price)}` : `€${price}/mese`);
   if (sqm != null) parts.push(`${sqm} m²`);
   if (rooms != null) parts.push(rooms === 1 ? 'monolocale' : rooms === 2 ? 'bilocale' : `${rooms} locali`);
   const zone = l.zone ?? f?.zona;
@@ -346,7 +428,7 @@ export function ListingCard({
   tenant,
 }: {
   rec: StoredListing;
-  onStatus: (key: string, status: ListingStatus) => void;
+  onStatus: (key: string, status: ListingStatus, reason?: string) => void;
   /** Il riferimento della città, per aprire il tragitto coi mezzi su Google Maps. */
   refPoint?: { lat: number; lng: number };
   /** Senza: niente appunti (schede in sola lettura). */
@@ -358,6 +440,7 @@ export function ListingCard({
 }) {
   const l = rec.listing;
   const dimmed = rec.status === 'dismissed';
+  const [asking, setAsking] = useState(false);
 
   return (
     <Card
@@ -400,6 +483,7 @@ export function ListingCard({
         </div>
 
         <p className="text-sm tabular-nums text-muted">{meta(rec)}</p>
+        {rec.purchase && <PurchaseBox rec={rec} />}
         {rec.cost && (
           <p className="text-sm tabular-nums text-ink-soft">
             {costLine(rec.cost)}
@@ -467,6 +551,11 @@ export function ListingCard({
             <b className="font-medium text-ink-soft">Scartato in automatico:</b> {rec.auto.reason}.
           </p>
         )}
+        {rec.status === 'dismissed' && rec.manualReason && (
+          <p className="text-sm text-muted">
+            <b className="font-medium text-ink-soft">Scartata da te:</b> {rec.manualReason}
+          </p>
+        )}
         {rec.askOwner && rec.status !== 'dismissed' && <AskOwner rec={rec} tenant={tenant} />}
         {rec.fields?.contatto === 'servizio' && <PaidService rec={rec} />}
 
@@ -523,6 +612,16 @@ export function ListingCard({
 
         {onNote && <NoteBox rec={rec} onNote={onNote} disabled={statusDisabled} />}
 
+        {asking && (
+          <DismissReason
+            onCancel={() => setAsking(false)}
+            onDismiss={(reason) => {
+              setAsking(false);
+              onStatus(rec.key, 'dismissed', reason);
+            }}
+          />
+        )}
+
         <div className="mt-auto flex flex-wrap gap-1.5 pt-2">
           {STATUS_ACTIONS.map((a) => {
             const active = rec.status === a.status;
@@ -532,7 +631,7 @@ export function ListingCard({
                 aria-pressed={active}
                 disabled={statusDisabled}
                 title={statusDisabled ? 'Attendi la fine della scansione per cambiare lo stato.' : undefined}
-                onClick={() => onStatus(rec.key, active ? 'new' : a.status)}
+                onClick={() => (a.status === 'dismissed' && !active ? setAsking((v) => !v) : onStatus(rec.key, active ? 'new' : a.status))}
                 className={cx(
                   'rounded-[var(--radius-btn)] px-2.5 py-1 font-mono text-[0.62rem] uppercase tracking-[0.08em] transition-colors duration-150 disabled:cursor-wait disabled:opacity-50',
                   active ? a.on : 'bg-surface-3 text-muted hover:bg-surface-hi hover:text-ink',

@@ -30,6 +30,8 @@ export interface SearchRow {
   minRooms?: number;
   maxRooms?: number;
   tipo?: SearchKind;
+  /** Affitto (assente) o acquisto (`vendita`): con `vendita` `maxPrice` è il prezzo massimo della casa. */
+  contratto?: 'affitto' | 'vendita';
 }
 
 /** Un punto [lat, lng]. */
@@ -98,6 +100,38 @@ export interface Profile {
    * guarda fino a `max` foto più le planimetrie e rifà il voto. Assente = `FOTO_EXTRA` (60, 5).
    */
   fotoExtra?: FotoExtra | null;
+  /**
+   * Una ricerca in più per portale con i soli privati (Subito filtra, Immobiliare e Idealista li
+   * mettono in testa): più case da privati senza agenzia. Assente = spento.
+   */
+  cercaPrivati?: boolean | null;
+  /** Per chi compra (1.13.0): il mutuo con cui fare i conti sulla scheda. Assente = `MUTUO`. */
+  mutuo?: Mutuo | null;
+}
+
+/** Il mutuo dei conti di chi compra: stime modificabili, mai un'offerta di banca. */
+export interface Mutuo {
+  /** Quanto metti tu, in % del prezzo (il resto è il prestito). */
+  anticipoPct: number;
+  /** Tasso annuo, in %. */
+  tasso: number;
+  anni: number;
+  /** Prima casa: imposte più basse (`core/purchase.ts`). */
+  primaCasa: boolean;
+}
+
+export const MUTUO: Mutuo = { anticipoPct: 20, tasso: 3, anni: 25, primaCasa: true };
+
+export function cleanMutuo(v: unknown): Mutuo | null {
+  const m = v as Partial<Mutuo> | null;
+  if (!m || typeof m !== 'object') return null;
+  const dec = (x: unknown, lo: number, hi: number): number | null =>
+    typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x * 100) / 100 : null;
+  const anticipoPct = dec(m.anticipoPct, 0, 100);
+  const tasso = dec(m.tasso, 0, 20);
+  const anni = num(m.anni, 1, 40);
+  if (anticipoPct == null || tasso == null || anni == null) return null;
+  return { anticipoPct, tasso, anni, primaCasa: m.primaCasa !== false };
 }
 
 export interface FotoExtra {
@@ -125,6 +159,12 @@ export interface Requisiti {
   arredato?: 'obbligatorio' | null;
   /** Scarta le case al piano seminterrato o interrato. */
   escludiSeminterrato?: boolean | null;
+  /** Per chi compra: scarta le case che l'annuncio dice all'asta. */
+  escludiAste?: boolean | null;
+  /** Per chi compra: scarta la nuda proprietà (ci vive ancora l'usufruttuario). */
+  escludiNudaProprieta?: boolean | null;
+  /** Per chi compra: scarta le case vendute occupate o affittate. */
+  escludiOccupato?: boolean | null;
 }
 
 /** Budget al mese tutto compreso: affitto + spese condominiali + utenze stimate. */
@@ -202,6 +242,9 @@ export function cleanRequisiti(v: unknown): Requisiti | null {
   const out: Requisiti = {};
   if (r.arredato === 'obbligatorio') out.arredato = 'obbligatorio';
   if (r.escludiSeminterrato === true) out.escludiSeminterrato = true;
+  if (r.escludiAste === true) out.escludiAste = true;
+  if (r.escludiNudaProprieta === true) out.escludiNudaProprieta = true;
+  if (r.escludiOccupato === true) out.escludiOccupato = true;
   return Object.keys(out).length ? out : null;
 }
 
@@ -277,6 +320,9 @@ export function normalizeProfile(saved: Partial<Profile>): Profile {
   if (requisiti) out.requisiti = requisiti;
   const fotoExtra = cleanFotoExtra(saved.fotoExtra);
   if (fotoExtra) out.fotoExtra = fotoExtra;
+  if (saved.cercaPrivati === true) out.cercaPrivati = true;
+  const mutuo = cleanMutuo(saved.mutuo);
+  if (mutuo) out.mutuo = mutuo;
   return out;
 }
 
@@ -489,10 +535,25 @@ export function renderCriteria(p: Profile): string {
   const cities = Array.from(new Set(p.searches.map((s) => s.city))).map(cityLabel);
   if (cities.length) out.push(`CITTÀ: ${cities.join(' oppure ')}.`, '');
 
-  if (p.searches.length) {
+  const stanzeOf = (s: SearchRow): string =>
+    s.minRooms && s.maxRooms
+      ? s.minRooms === s.maxRooms
+        ? ` (${s.minRooms} locali)`
+        : ` (${s.minRooms}-${s.maxRooms} locali)`
+      : s.minRooms
+        ? ` (almeno ${s.minRooms} locali)`
+        : '';
+  const affitti = p.searches.filter((s) => s.contratto !== 'vendita');
+  const acquisti = p.searches.filter((s) => s.contratto === 'vendita');
+  if (acquisti.length) {
+    out.push('ACQUISTO (prezzo massimo della casa, non al mese — meglio sotto):');
+    for (const s of acquisti) out.push(`- ${s.label}: ≤ ${s.maxPrice}€${stanzeOf(s)}`);
+    out.push('');
+  }
+  if (affitti.length) {
     // Col budget tutto compreso i tetti d'affitto delle ricerche non valgono più: li sostituisce lui.
     out.push(p.budget ? 'RICERCHE:' : 'BUDGET (affitto mensile — sono i tetti, meglio sotto):');
-    for (const s of p.searches) {
+    for (const s of affitti) {
       const stanze =
         s.minRooms && s.maxRooms
           ? s.minRooms === s.maxRooms

@@ -19,6 +19,7 @@ import type {
   FbSession,
   JobId,
   JobState,
+  CriterionSuggestion,
 } from './types';
 
 /** Un browser installato da cui si può (o non si può) prendere la sessione di Facebook. */
@@ -68,6 +69,7 @@ function buildQuery(f: ListingFilters): string {
   if (f.q) p.set('q', f.q);
   if (f.arredato) p.set('arredato', f.arredato);
   if (f.soloPrivati) p.set('soloPrivati', '1');
+  if (f.contratto) p.set('contratto', f.contratto);
   const num = (k: string, v: string) => { if (v.trim() && Number.isFinite(Number(v))) p.set(k, v.trim()); };
   num('priceMin', f.priceMin);
   num('priceMax', f.priceMax);
@@ -147,12 +149,12 @@ export const api = {
       json<{ ok: boolean }>(r),
     ),
 
-  setStatus: (key: string, status: ListingStatus) =>
+  setStatus: (key: string, status: ListingStatus, reason?: string) =>
     fetch(`/api/listings/${encodeURIComponent(key)}/status`, {
       method: 'PATCH',
       headers: jsonHeaders,
-      body: JSON.stringify({ status }),
-    }).then((r) => json<StoredListing>(r)),
+      body: JSON.stringify(reason ? { status, reason } : { status }),
+    }).then((r) => json<StoredListing & { suggestion?: CriterionSuggestion }>(r)),
 
   setNote: (key: string, text: string) =>
     fetch(`/api/listings/${encodeURIComponent(key)}/note`, {

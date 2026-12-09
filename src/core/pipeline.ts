@@ -723,11 +723,14 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
     try {
       for (const profile of searches) {
         if (stopRequested(opts)) break;
-        for (const source of active) {
+        // Con `cercaPrivati` ogni ricerca ha una gemella «solo privati» (vedi `SearchProfile.privati`).
+        const variants = fullProfile.cercaPrivati ? [profile, { ...profile, privati: true }] : [profile];
+        for (const source of active) for (const variant of variants) {
           if (stopRequested(opts)) break;
           const ch = source.name as ChannelId;
+          const label = variant.privati ? `${profile.id} (solo privati)` : profile.id;
           try {
-            const search = portalCap ? { ...profile, maxPrice: Math.max(profile.maxPrice, portalCap) } : profile;
+            const search = portalCap ? { ...variant, maxPrice: Math.max(variant.maxPrice, portalCap) } : variant;
             // La prima volta a fondo, poi fino alle pagine già viste (vedi `pagingPlan`).
             const key = depthKey(source.name, search);
             const plan = pagingPlan(depth, key);
@@ -737,7 +740,9 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
               signal: opts.signal,
               isKnown: (l) => !opts.store.isNew(l),
               stopOnKnown: plan.stopOnKnown,
-              wantsDetail: (l) => opts.store.isNew(l) && matches(l, search)
+              // Subito filtra davvero; gli altri mettono i privati in testa: alla prima agenzia si smette.
+              ...(variant.privati && source.name !== 'subito' ? { stopWhen: (l: Listing) => l.advertiser?.company === true } : {}),
+              wantsDetail: (l) => (search.contratto === 'vendita' ? (l.contratto = 'vendita') : true) && opts.store.isNew(l) && matches(l, search)
                 && !checkRules(provisionalRecord(l, dedupKey(l), ch, undefined, profile.city), fullProfile, paidNames),
               report: (r) => {
                 pages = describePages(r) + (plan.deep ? ', prima lettura a fondo' : '');
@@ -747,21 +752,23 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
                 }
                 if (r.error) {
                   const es = errorsBy.get(ch) ?? [];
-                  es.push(`${profile.id}: ${r.error} (le pagine prima sono state lette)`);
+                  es.push(`${label}: ${r.error} (le pagine prima sono state lette)`);
                   errorsBy.set(ch, es);
                 }
               },
             });
-            log(`[${ch}] ${profile.id}: ${pages} · ${listings.length} raccolti`);
+            log(`[${ch}] ${label}: ${pages} · ${listings.length} raccolti`);
             succeededBy.set(ch, (succeededBy.get(ch) ?? 0) + 1);
             const bucket = collectedBy.get(ch)!;
             for (const l of listings) {
+              // Trovata da una ricerca di acquisto: le regole e l'AI la leggono come vendita.
+              if (search.contratto === 'vendita') l.contratto = 'vendita';
               if (!matches(l, search)) continue;
               bucket.push(l);
               if (!cityByKey.has(dedupKey(l))) cityByKey.set(dedupKey(l), profile.city);
             }
           } catch (e) {
-            const msg = `${profile.id}: ${(e as Error).message}`;
+            const msg = `${label}: ${(e as Error).message}`;
             log(`[${ch}] ERRORE ${msg}`);
             const es = errorsBy.get(ch) ?? [];
             es.push(msg);
@@ -861,7 +868,9 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
  */
 export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null, copies: Listing[] = []): Listing {
   const mezzi = transit ? `MEZZI: ${transitLabel(transit)}${transit.preferita ? ' (linea preferita, diretta)' : ''} fino al riferimento (orari del trasporto pubblico, calcolato dall'app)` : null;
-  const head = [publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
+  // Prima riga per chi compra: la griglia del voto e i campi da estrarre cambiano (`score.ts`).
+  const sale = l.contratto === 'vendita' ? 'RICERCA: ACQUISTO (prezzo = prezzo della casa)' : null;
+  const head = [sale, publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
   // La stessa casa su un altro portale: il suo testo può dire quello che qui manca (via Piazzi 16:
   // «transitorio 12 mesi» solo su Idealista). Il testo proprio si accorcia per farci stare la copia.
   // La copia prende tutto lo spazio che resta (09/12: con 1000 caratteri fissi, «transitorio 12 mesi» di
@@ -1239,7 +1248,7 @@ export async function runFacebook(opts: RunOptions): Promise<RunResult> {
     // invece ferma tutto: quello che è già stato letto si tiene, il resto non si può leggere.
     let closed = false;
     try {
-      collected.push(...(await scrapeGroups(ctx, groups, FB_MAX_SCROLL, onError, opts.signal)));
+      collected.push(...(await scrapeGroups(ctx, groups, FB_MAX_SCROLL, onError, opts.signal, loadProfile().searches.some((s) => s.contratto === 'vendita'))));
     } catch (e) {
       closed = isBrowserClosed(e);
       onError(closed ? (e as Error).message : `gruppi falliti: ${(e as Error).message}`);

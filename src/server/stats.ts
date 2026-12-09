@@ -59,7 +59,8 @@ export function buildStats(rows: StoredListing[]): Stats {
       else if (s >= 25) buckets['25-49']++;
       else buckets['0-24']++;
     }
-    const price = r.fields?.prezzo ?? r.listing.price;
+    // Affitti al mese: il prezzo di una casa in vendita sballerebbe la media.
+    const price = r.listing.contratto === 'vendita' ? null : r.fields?.prezzo ?? r.listing.price;
     if (price != null) {
       withPrice++;
       priceSum += price;

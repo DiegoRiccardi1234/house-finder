@@ -17,7 +17,7 @@ import { createAiRouter } from './aiRoutes.js';
 import { primaryProvider } from '../ai/credentials.js';
 import { buildStats } from './stats.js';
 import { RunManager, RunBusyError } from './runManager.js';
-import { SearchesSchema, FbConfigSchema, StatusSchema, RunBodySchema, NoteBodySchema, AddListingSchema } from './schemas.js';
+import { SearchesSchema, FbConfigSchema, StatusSchema, ReasonSchema, RunBodySchema, NoteBodySchema, AddListingSchema } from './schemas.js';
 import { createUpdateRouter, type UpdateDeps } from './updateRoutes.js';
 import { createSetupRouter } from './setupRoutes.js';
 import { createAssistRouter } from './assistRoutes.js';
@@ -26,6 +26,7 @@ import { browsersInstalled } from './browsers.js';
 import { mailConfigured } from '../config/mail.js';
 import { profileConfigured, invalidateProfile, loadProfile, type Profile } from '../config/profile.js';
 import { applyRules } from '../core/rules.js';
+import { suggestCriterion } from '../core/suggest.js';
 import { searchPlaces } from '../core/geocode.js';
 import { queryListings } from './listingQuery.js';
 import { APP_VERSION } from '../version.js';
@@ -430,13 +431,17 @@ export function createApp(deps: AppDeps): Express {
     if (rejectIfRunning(res)) return;
     const parsed = StatusSchema.safeParse(req.body?.status);
     if (!parsed.success) return res.status(400).json({ error: 'status non valido' });
+    const reason = ReasonSchema.safeParse(req.body?.reason);
+    if (!reason.success) return res.status(400).json({ error: 'motivo troppo lungo (al massimo 300 caratteri)' });
     const notFound = new Error('non trovato');
     try {
       const record = await store.mutateAndSave(() => {
-        if (!store.setStatus(req.params.key, parsed.data)) throw notFound;
+        if (!store.setStatus(req.params.key, parsed.data, undefined, reason.data)) throw notFound;
         return structuredClone(store.get(req.params.key));
       });
-      res.json(record);
+      // Col motivo, la proposta di criterio da aggiungere: la salva la scheda, solo se confermi.
+      const suggestion = parsed.data === 'dismissed' && reason.data ? suggestCriterion(reason.data, loadProfile()) : null;
+      res.json(suggestion ? { ...record, suggestion } : record);
     } catch (e) {
       if (e === notFound) return res.status(404).json({ error: 'non trovato' });
       throw e;

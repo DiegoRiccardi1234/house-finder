@@ -132,7 +132,7 @@ export function FilterBar({
           )}
         </Field>
 
-        <Range label="Prezzo" unit="€/mese" step={50} min={filters.priceMin} max={filters.priceMax} onMin={(v) => set('priceMin', v)} onMax={(v) => set('priceMax', v)} />
+        <Range label="Prezzo" unit={filters.contratto === 'vendita' ? '€' : '€/mese'} step={filters.contratto === 'vendita' ? 5000 : 50} min={filters.priceMin} max={filters.priceMax} onMin={(v) => set('priceMin', v)} onMax={(v) => set('priceMax', v)} />
 
         <fieldset className="flex flex-col gap-1">
           <legend className="mb-1 text-xs font-medium text-ink-soft">Locali</legend>
@@ -175,6 +175,13 @@ export function FilterBar({
         <Button size="sm" variant="secondary" aria-expanded={more} onClick={() => setMore((v) => !v)}>
           {more ? 'Meno filtri' : extra ? `Altri filtri (${extra})` : 'Altri filtri'}
         </Button>
+        {searches.some((s) => s.contratto === 'vendita') && searches.some((s) => s.contratto !== 'vendita') && (
+          <div className="flex gap-1" role="group" aria-label="Affitto o vendita">
+            {([['', 'Tutte'], ['affitto', 'Affitto'], ['vendita', 'Da comprare']] as const).map(([v, label]) => (
+              <Toggle key={v} on={filters.contratto === v} onClick={() => set('contratto', v)}>{label}</Toggle>
+            ))}
+          </div>
+        )}
         <Toggle on={filters.soloPrivati} onClick={() => set('soloPrivati', !filters.soloPrivati)}>
           Solo privati{privateCount != null && !filters.soloPrivati ? ` (${privateCount})` : ''}
         </Toggle>

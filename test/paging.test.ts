@@ -93,3 +93,26 @@ test('lettura a fondo: la prima volta senza fermarsi alle pagine note, poi a reg
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('solo privati: ogni portale a modo suo, chiave di lettura a fondo separata', () => {
+  const s = { id: 'b', city: 'torino', label: 'b', maxPrice: 700, minRooms: 2, maxRooms: 2 };
+  const p = { ...s, privati: true };
+  assert.match(subito.buildUrl(p), /[?&]advt=0/);
+  assert.doesNotMatch(subito.buildUrl(s), /advt/);
+  assert.match(immobiliare.buildUrl(p), /[?&]noAgenzie=1/);
+  assert.doesNotMatch(immobiliare.buildUrl(s), /noAgenzie/);
+  assert.match(idealista.pageUrl(p, 2), /lista-2\.htm\?ordine=da-privati-asc$/);
+  assert.match(idealista.pageUrl(s, 1), /\?ordine=pubblicazione-desc$/);
+  assert.equal(depthKey('immobiliare', p), `${depthKey('immobiliare', s)}:privati`);
+});
+
+test('paginate: con stopWhen si ferma dopo la pagina con la prima agenzia, e vale come lettura a fondo', async () => {
+  const mk = (id: string, company: boolean): Listing => ({ source: 'immobiliare', id, url: id, title: id, price: 500, advertiser: company ? { company: true, name: 'A' } : null });
+  const pages = [[mk('1', false), mk('2', false)], [mk('3', false), mk('4', true)], [mk('5', true)]];
+  let report: PageReport | undefined;
+  const got = await paginate(async (n) => pages[n - 1] ?? [], { maxPages: 6, pauseMs: 0, stopWhen: (l) => l.advertiser?.company === true, report: (r) => { report = r; } });
+  assert.deepEqual(got.map((l) => l.id), ['1', '2', '3', '4']);
+  assert.equal(report?.stop, 'agency');
+  assert.equal(readToDepth(report!), true);
+  assert.match(describePages(report!), /poi solo agenzie/);
+});

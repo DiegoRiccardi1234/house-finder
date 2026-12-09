@@ -25,6 +25,7 @@ const RichiestaAI = z.object({
   minRooms: z.number().nullable().optional(),
   maxRooms: z.number().nullable().optional(),
   kind: z.string().nullable().optional(),
+  contratto: z.string().nullable().optional(),
   musts: z.array(z.string()).nullable().optional(),
   zonesKeep: z.array(z.string()).nullable().optional(),
   zonesAvoid: z.array(z.string()).nullable().optional(),
@@ -35,12 +36,13 @@ const ZoneAI = z.object({
   zones: z.array(z.string()),
 });
 
-const SYSTEM_RICERCA = `Sei l'assistente di un'app che cerca case in affitto in Italia.
+const SYSTEM_RICERCA = `Sei l'assistente di un'app che cerca case in affitto o da comprare in Italia.
 Leggi la frase dell'utente e rispondi SOLO con un oggetto JSON, senza commenti.
 
 Campi:
 - city: lo slug della città, scelto ESATTAMENTE da questo elenco: ${NOMI_CITTA}. null se non la nomina.
-- maxPrice: numero, euro al mese. null se non lo dice.
+- contratto: "vendita" se vuole comprare casa, altrimenti "affitto".
+- maxPrice: numero; euro al mese per l'affitto, prezzo della casa per l'acquisto. null se non lo dice.
 - minRooms / maxRooms: numero di locali. "bilocale" = 2 e 2, "trilocale" = 3 e 3,
   "stanza singola" = 1 e 1, "casa da condividere" = almeno 3 (minRooms 3, maxRooms null).
 - kind: una fra "stanza", "bilocale", "trilocale", "condivisa", oppure null.
@@ -112,8 +114,9 @@ export function createAssistRouter(): Router {
       searches.push({
         id: '',
         city,
-        label: `${labelOf(city)} · ${out.kind ?? 'casa'}`,
+        label: `${labelOf(city)} · ${out.kind ?? 'casa'}${out.contratto === 'vendita' ? ' da comprare' : ''}`,
         maxPrice: Math.round(out.maxPrice),
+        ...(out.contratto === 'vendita' ? { contratto: 'vendita' as const } : {}),
         ...(out.minRooms ? { minRooms: Math.round(out.minRooms) } : {}),
         ...(out.maxRooms ? { maxRooms: Math.round(out.maxRooms) } : {}),
       });

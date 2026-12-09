@@ -17,6 +17,8 @@ export interface Listing {
   desc?: string | null;
   /** Chi pubblica, dichiarato dal portale (Subito, Immobiliare, Idealista). */
   advertiser?: { company: boolean; name: string | null } | null;
+  /** In vendita (trovata da una ricerca di acquisto). Assente = affitto. */
+  contratto?: 'vendita';
   /** Quando è stato pubblicato, se la fonte lo dice (post dei gruppi Facebook). ISO. */
   postedAt?: string | null;
 }
@@ -55,6 +57,21 @@ export interface ListingFields {
   indirizzo?: string | null;
   conflitto_inquilino?: 'no' | 'si' | 'forse' | null;
   motivo_conflitto?: string | null;
+  rendita_catastale?: number | null;
+  anno_costruzione?: number | null;
+  vendita_flags?: string[];
+}
+
+/** I conti di una casa in vendita (`core/purchase.ts`). Stime. */
+export interface PurchaseInfo {
+  prestito: number;
+  rata: number;
+  costi: { imposte: number | null; impostaMutuo: number; notaio: number; agenzia: number; totale: number; note: string[] };
+  contanti: number;
+  alMese: number;
+  condominio: number | null;
+  perM2?: { own: number; zona: number; confronti: number; diffPct: number } | null;
+  affittoZona?: { mensile: number; confronti: number } | null;
 }
 
 export interface GeoPoint {
@@ -100,10 +117,15 @@ export interface StoredListing {
   walkEstimated?: boolean;
   /** Il conto al mese col budget tutto compreso. */
   cost?: MonthlyCost | null;
+  purchase?: PurchaseInfo | null;
+  /** Il primo prezzo visto, se poi è cambiato. */
+  firstPrice?: number;
   /** Coi mezzi fino al riferimento (orari GTT, Transitous). */
   transit?: { min: number; transfers: number; lines: string[]; preferita?: boolean } | null;
   /** Cosa l'annuncio non dice e serve ai tuoi requisiti: da chiedere. */
   daChiedere?: string[];
+  /** Perché l'hai scartata a mano (facoltativo). */
+  manualReason?: string;
   /** Km fuori dall'area disegnata: resta perché vicina a piedi o coi mezzi. */
   outsideKm?: number;
   /** I tuoi appunti. */
@@ -239,6 +261,8 @@ export interface SearchRow {
   minRooms?: number;
   maxRooms?: number;
   tipo?: SearchKind;
+  /** Affitto (assente) o acquisto: con `vendita` `maxPrice` è il prezzo della casa. */
+  contratto?: 'affitto' | 'vendita';
 }
 
 export type SearchKind = 'monolocale' | 'stanza' | 'bilocale' | 'trilocale' | 'quattro' | 'condivisa' | 'qualsiasi';
@@ -300,12 +324,26 @@ export interface Profile {
   votoMinimo?: number | null;
   /** Dalle case con voto da `soglia` in su l'AI guarda fino a `max` foto e la planimetria. Assente = 60 e 5. */
   fotoExtra?: { soglia: number; max: number } | null;
+  /** Una ricerca in più per portale con i soli privati. */
+  cercaPrivati?: boolean | null;
+  mutuo?: Mutuo | null;
   requisiti?: Requisiti | null;
 }
 
 export interface Requisiti {
   arredato?: 'obbligatorio' | null;
   escludiSeminterrato?: boolean | null;
+  escludiAste?: boolean | null;
+  escludiNudaProprieta?: boolean | null;
+  escludiOccupato?: boolean | null;
+}
+
+/** Il mutuo dei conti di chi compra (stime modificabili). */
+export interface Mutuo {
+  anticipoPct: number;
+  tasso: number;
+  anni: number;
+  primaCasa: boolean;
 }
 
 /** Al mese tutto compreso: affitto + spese condominiali + utenze stimate. */
@@ -325,6 +363,11 @@ export interface Commute {
   escludiExtraurbani?: boolean;
   fuoriArea?: 'piedi-o-mezzi' | 'piedi-o-preferite';
 }
+
+/** Un criterio da aggiungere al profilo, proposto dal motivo di uno scarto (`core/suggest.ts`). */
+export type CriterionSuggestion =
+  | { kind: 'requisito'; patch: Requisiti; label: string }
+  | { kind: 'must'; text: string; label: string };
 
 export interface ProfileState {
   profile: Profile;
@@ -409,6 +452,7 @@ export interface SearchProfile {
   maxPrice: number;
   minRooms?: number;
   maxRooms?: number;
+  contratto?: 'affitto' | 'vendita';
 }
 
 /** Quello che il server manda a fine scansione, e che la pagina buttava via. */
@@ -457,6 +501,8 @@ export interface ListingFilters {
   q: string;
   arredato: string; // '' | 'sì' | 'no'
   soloPrivati: boolean;
+  /** '' tutte · 'affitto' · 'vendita': si sceglie solo se le ricerche hanno tutti e due. */
+  contratto: '' | 'affitto' | 'vendita';
   priceMin: string;
   priceMax: string;
   sqmMin: string;

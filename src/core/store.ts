@@ -4,6 +4,7 @@ import { writeJsonAtomic, readJsonResilient } from './atomic.js';
 import { acquireStoreLock } from './store-lock.js';
 import type { WalkInfo } from './walk.js';
 import type { MonthlyCost } from './budget.js';
+import type { PurchaseInfo } from './purchase.js';
 import type { TransitInfo } from './transit.js';
 
 export type ListingStatus = 'new' | 'favorite' | 'dismissed' | 'contacted';
@@ -73,8 +74,14 @@ export interface StoredListing {
    * l'annuncio, nemmeno se lo stato scelto è «nuovo»: rimetterlo fra i nuovi è una scelta.
    */
   manualAt?: string;
+  /** Perché l'hai scartata a mano (facoltativo, 1.12.0). Solo per te: l'AI di voto non lo legge. */
+  manualReason?: string;
   /** Il conto al mese col budget tutto compreso (`core/budget.ts`), rifatto dalle regole. */
   cost?: MonthlyCost | null;
+  /** Per le case in vendita: rata, costi d'acquisto, €/m² rispetto alla zona (`core/purchase.ts`), rifatti dalle regole. */
+  purchase?: PurchaseInfo | null;
+  /** Il primo prezzo visto, se poi è cambiato: per i ribassi (soprattutto di chi vende). */
+  firstPrice?: number;
   /** Coi mezzi fino al riferimento (`core/transit.ts`), solo con posizione precisa. */
   transit?: TransitInfo | null;
   /** La coppia (`transitKey`) per cui Transitous ha risposto «nessun percorso»: non si richiede. */
@@ -117,6 +124,8 @@ type Patch = Partial<Pick<StoredListing, 'ai' | 'fields' | 'visionSummary' | 'ph
 const DEFAULT_PATH = 'state/listings.json';
 /** Lunghezza massima degli appunti su un annuncio. */
 export const NOTE_MAX = 2000;
+/** Il motivo di uno scarto a mano: una frase. */
+export const REASON_MAX = 300;
 
 /**
  * L'annuncio rivisto da un'altra fonte con la stessa chiave (es. un alert email di un annuncio
@@ -244,11 +253,15 @@ export class ListingStore {
     if (prev?.alsoIn?.length) rec.alsoIn = prev.alsoIn;
     if (prev?.sameHouse?.length) rec.sameHouse = prev.sameHouse;
     if (prev?.manualAt) rec.manualAt = prev.manualAt;
+    if (prev?.manualReason) rec.manualReason = prev.manualReason;
     if (prev?.note) rec.note = prev.note;
     if (prev?.addedByUser) rec.addedByUser = true;
     if (prev?.warning) rec.warning = prev.warning;
     if (prev?.outsideKm) rec.outsideKm = prev.outsideKm;
     if (prev?.cost) rec.cost = prev.cost;
+    if (prev?.purchase) rec.purchase = prev.purchase;
+    const was = prev?.firstPrice ?? prev?.listing.price;
+    if (was != null && rec.listing.price != null && was !== rec.listing.price) rec.firstPrice = was;
     if (prev?.transit) rec.transit = prev.transit;
     if (prev?.transitNone) rec.transitNone = prev.transitNone;
     if (prev?.gallery) rec.gallery = prev.gallery;
@@ -272,13 +285,17 @@ export class ListingStore {
    * Una scelta manuale (UI o agente) cancella la decisione automatica: da lì in poi le regole
    * non la toccano più. `askOwner` resta: è un'informazione ("chiedi se affittano a te"), non uno stato.
    */
-  setStatus(key: string, status: ListingStatus, nowIso: string = new Date().toISOString()): boolean {
+  setStatus(key: string, status: ListingStatus, nowIso: string = new Date().toISOString(), reason?: string | null): boolean {
     if (unsafeKey(key)) return false;
     const rec = this.items[key];
     if (!rec) return false;
     rec.status = status;
     rec.manualAt = nowIso;
     delete rec.auto;
+    // Il motivo vale per lo scarto: rimessa fra le altre, la casa non ce l'ha più.
+    const why = status === 'dismissed' ? reason?.trim().replace(/\s+/g, ' ').slice(0, REASON_MAX) : '';
+    if (why) rec.manualReason = why;
+    else delete rec.manualReason;
     return true;
   }
 

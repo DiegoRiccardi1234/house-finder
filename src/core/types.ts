@@ -18,7 +18,16 @@ export interface SearchProfile {
   maxPrice: number; // €/mese
   minRooms?: number; // locali minimi
   maxRooms?: number; // locali massimi
+  /**
+   * Variante «solo privati» della stessa ricerca (`Profile.cercaPrivati`): ogni portale la chiede a modo
+   * suo (`sources/*.ts` `buildUrl`). Non si salva: la crea la scansione.
+   */
+  privati?: boolean;
+  /** Affitto (assente) o acquisto: con `vendita` `maxPrice` è il prezzo della casa, non il canone. */
+  contratto?: Contratto;
 }
+
+export type Contratto = 'affitto' | 'vendita';
 
 /** Un annuncio normalizzato, comune a tutti i portali. */
 export interface Listing {
@@ -59,6 +68,8 @@ export interface Listing {
    * «non arredata» non costa una chiamata all'AI.
    */
   facts?: ListingFacts;
+  /** In vendita (trovato da una ricerca di acquisto). Assente = affitto, come prima della 1.13.0. */
+  contratto?: 'vendita';
 }
 
 export interface ListingFacts {
@@ -148,6 +159,11 @@ export interface ListingFields {
    */
   conflitto_inquilino?: TenantConflict | null;
   motivo_conflitto?: string | null;
+  /** Solo per le case in vendita (1.13.0), se scritti: servono ai conti di chi compra. */
+  rendita_catastale?: number | null;
+  anno_costruzione?: number | null;
+  /** "asta", "nuda proprietà", "occupato", "spese straordinarie", "non conforme", "da costruttore": scritti nel testo. */
+  vendita_flags?: string[];
 }
 
 export type TenantConflict = 'no' | 'si' | 'forse';

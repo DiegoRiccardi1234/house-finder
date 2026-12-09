@@ -99,6 +99,8 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
   const text = str(q, 'q').toLowerCase();
   const arredato = str(q, 'arredato');
   const soloPrivati = q.soloPrivati === '1';
+  // Affitto o vendita: con le due insieme i prezzi (€/mese e € totali) non stanno nello stesso elenco.
+  const contratto = str(q, 'contratto');
   const minScore = num(q, 'minScore') ?? 0;
   const sort = str(q, 'sort') || 'score';
   const priceMin = num(q, 'priceMin');
@@ -136,6 +138,8 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
     if (minScore > 0 && (r.ai == null || r.ai.score < minScore)) return false;
     if (arredato && r.fields?.arredato !== arredato) return false;
     if (soloPrivati && (r.fields?.contatto === 'agenzia' || r.fields?.contatto === 'servizio')) return false;
+    if (contratto === 'vendita' && r.listing.contratto !== 'vendita') return false;
+    if (contratto === 'affitto' && r.listing.contratto === 'vendita') return false;
     if (city) {
       const hay = `${r.city ?? ''} ${r.listing.zone ?? ''} ${r.listing.title} ${r.listing.url}`.toLowerCase();
       if (!hay.includes(city)) return false;

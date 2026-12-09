@@ -4,7 +4,7 @@ import type { FbGroup } from '../config/facebook.js';
 import { gotoResilient, autoScroll } from './page-utils.js';
 import { settleFacebookContent } from './fb-load.js';
 import { BrowserClosedError, isBrowserClosed } from './fb-session.js';
-import { fbItemId, parsePrice, smartTitle, cleanText, stripFbChrome, looksLikeListing, isShortTerm, parseFbDate, storiesFromFbData, mainFbGroup, type FbStory } from './fb-parse.js';
+import { fbItemId, parsePrice, smartTitle, cleanText, stripFbChrome, looksLikeListing, isSaleOffer, isShortTerm, parseFbDate, storiesFromFbData, mainFbGroup, type FbStory } from './fb-parse.js';
 import { FB_MAX_POST_AGE_DAYS } from '../config/facebook.js';
 
 interface RawPost {
@@ -96,6 +96,8 @@ export async function scrapeGroups(
   maxScroll: number,
   onError?: (message: string) => void,
   signal?: AbortSignal,
+  /** Fra le ricerche c'è una casa da comprare: i post «vendo appartamento» restano. */
+  wantsSale = false,
 ): Promise<Listing[]> {
   const out: Listing[] = [];
   for (const g of groups) {
@@ -154,8 +156,8 @@ export async function scrapeGroups(
             raw.set(k, p);
             revision++;
           } else {
-            const wasListing = looksLikeListing(stripFbChrome(previous.text));
-            const isListing = looksLikeListing(stripFbChrome(p.text));
+            const wasListing = looksLikeListing(stripFbChrome(previous.text), wantsSale);
+            const isListing = looksLikeListing(stripFbChrome(p.text), wantsSale);
             const preferNew = isListing !== wasListing ? isListing : p.text.length > previous.text.length;
             const text = preferNew ? p.text : previous.text;
             const img = p.img ?? previous.img;
@@ -211,7 +213,7 @@ export async function scrapeGroups(
         const id = fbItemId(p.href);
         if (!id || seen.has(id)) continue;
         const clean = stripFbChrome(p.text);
-        if (!looksLikeListing(clean)) continue; // scarta commenti/chrome/non-offerte, tiene le offerte (anche nei commenti)
+        if (!looksLikeListing(clean, wantsSale)) continue; // scarta commenti/chrome/non-offerte, tiene le offerte (anche nei commenti)
         const postedAt = p.postedAt;
         if (postedAt) dated++;
         // Più vecchio del limite: la casa di solito è già presa, e l'AI costerebbe per niente.
@@ -232,6 +234,7 @@ export async function scrapeGroups(
           desc: `[${g.name} · ${g.city}] ${cleanText(clean)}`,
           thumb: p.img,
           ...(postedAt ? { postedAt } : {}),
+          ...(wantsSale && isSaleOffer(clean) ? { contratto: 'vendita' as const } : {}),
         });
       }
       console.log(`[fb-group] ${g.name}: ${raw.size} elementi · ${fromData.length} post dai dati · ${seen.size} offerte con id · ${noId} senza id · ${dated} con data · ${old} oltre ${FB_MAX_POST_AGE_DAYS} giorni`);

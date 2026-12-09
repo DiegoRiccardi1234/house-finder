@@ -36,9 +36,15 @@ export interface PageOptions {
   wantsDetail?: (l: Listing) => boolean;
   /** Scansione fermata da chi la guarda: niente pagine dopo quella in corso (né schede). */
   signal?: AbortSignal;
+  /**
+   * Fermarsi dopo la pagina che contiene un annuncio così. Serve alle ricerche «solo privati» dei
+   * portali che non filtrano ma ordinano (privati prima, agenzie dopo): dalla prima agenzia in poi
+   * sono tutte agenzie, già lette dalla ricerca normale.
+   */
+  stopWhen?: (l: Listing) => boolean;
 }
 
-export type StopReason = 'known' | 'cap' | 'end' | 'error' | 'stopped';
+export type StopReason = 'known' | 'cap' | 'end' | 'error' | 'stopped' | 'agency';
 
 export interface PageReport {
   pages: number;
@@ -83,6 +89,10 @@ export async function paginate(readPage: (n: number) => Promise<Listing[]>, opts
     }
     for (const l of fresh) seen.add(l.id);
     out.push(...fresh);
+    if (opts.stopWhen && fresh.some(opts.stopWhen)) {
+      stop = 'agency';
+      break;
+    }
     if (opts.isKnown && opts.stopOnKnown !== false && fresh.every(opts.isKnown)) {
       stop = 'known';
       break;
@@ -95,7 +105,7 @@ export async function paginate(readPage: (n: number) => Promise<Listing[]>, opts
 /** Riga di log: «pagine 1-4 (già viste)». */
 export function describePages(r: PageReport): string {
   const range = r.pages > 1 ? `pagine 1-${r.pages}` : 'pagina 1';
-  const why = { known: 'poi già viste', cap: 'tetto raggiunto', end: 'finiti i risultati', error: 'interrotto', stopped: 'scansione fermata' }[r.stop];
+  const why = { known: 'poi già viste', cap: 'tetto raggiunto', end: 'finiti i risultati', error: 'interrotto', stopped: 'scansione fermata', agency: 'poi solo agenzie' }[r.stop];
   return `${range} (${why})`;
 }
 
@@ -109,8 +119,8 @@ const DEPTH_PATH = process.env.PAGING_STATE_PATH ?? 'state/paging.json';
 
 export type DepthMarks = Record<string, string>;
 
-export function depthKey(source: string, s: { id: string; maxPrice: number; minRooms?: number; maxRooms?: number }): string {
-  return `${source}:${s.id}:${s.maxPrice}:${s.minRooms ?? ''}-${s.maxRooms ?? ''}`;
+export function depthKey(source: string, s: { id: string; maxPrice: number; minRooms?: number; maxRooms?: number; privati?: boolean; contratto?: string }): string {
+  return `${source}:${s.id}:${s.maxPrice}:${s.minRooms ?? ''}-${s.maxRooms ?? ''}${s.contratto === 'vendita' ? ':vendita' : ''}${s.privati ? ':privati' : ''}`;
 }
 
 /** Come leggere una ricerca: a fondo la prima volta, poi fino alle pagine già viste. */
@@ -120,7 +130,7 @@ export function pagingPlan(marks: DepthMarks, key: string): { deep: boolean; max
 }
 
 /** Lettura a fondo riuscita: finiti i risultati o tetto raggiunto, senza errori. */
-export const readToDepth = (r: PageReport): boolean => r.stop === 'end' || r.stop === 'cap';
+export const readToDepth = (r: PageReport): boolean => r.stop === 'end' || r.stop === 'cap' || r.stop === 'agency';
 
 export async function loadDepthMarks(path = DEPTH_PATH): Promise<DepthMarks> {
   try {

@@ -44,6 +44,9 @@ const Item = z.object({
   // buttava, e un "solo studenti" restava senza conflitto (visto su C il 26/11).
   conflitto_inquilino: z.union([z.string(), z.boolean()]).nullable().optional().catch(null),
   motivo_conflitto: z.string().nullable().optional().catch(null),
+  rendita_catastale: z.coerce.number().nullable().optional().catch(null),
+  anno_costruzione: z.coerce.number().nullable().optional().catch(null),
+  vendita_flags: z.array(z.string()).optional().catch([]),
   // "5" scritto come testo vale 5; null, vuoto o "n.d." restano da valutare (mai uno zero inventato).
   score: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v),
@@ -71,6 +74,8 @@ const SYSTEM = [
   'indirizzo (la via/corso/piazza scritta nel titolo o nel testo, col civico se c’è: anche senza civico va bene, es. "via Gorizia";',
   'oppure incrocio "via X angolo via Y"; SOLO se scritto; mai il quartiere da solo),',
   'conflitto_inquilino ("si"/"forse"/"no") e motivo_conflitto (max 6 parole, es. "solo studenti", "solo ragazze").',
+  'Solo se la descrizione inizia con "RICERCA: ACQUISTO": anche rendita_catastale (numero, €), anno_costruzione (numero) e vendita_flags',
+  '(lista, solo fra "asta", "nuda proprietà", "occupato", "spese straordinarie", "non conforme", "da costruttore", e solo se scritti nel testo).',
   '',
   'CONFLITTO INQUILINO — confronta i vincoli dell’annuncio con CHI CERCA CASA nei criteri:',
   '- "si": l’annuncio esclude chi cerca in modo esplicito (es. "solo studenti" e chi cerca lavora; "solo ragazze" e chi cerca è uomo; "no animali" e ha animali).',
@@ -87,6 +92,9 @@ const SYSTEM = [
   '- Zona al bordo di TIENI → fino a ~75.  Zona in TIENI + must-have rispettati + entro budget → 80-100.',
   '- Ciò che non è nei MUST-HAVE (piano, ascensore, balcone, tipo di riscaldamento) non abbassa da solo lo score: giudicalo insieme al resto (stato, prezzo, luce).',
   '- Zona non indicata → non scartare per zona, segnala l\'incertezza nei cons.',
+  'ACQUISTO (riga "RICERCA: ACQUISTO"): prezzo è il prezzo della casa, il tetto è quello della ricerca. Giudica anche stato e lavori da fare,',
+  'classe energetica (bollette), anno, spese condominiali; asta, nuda proprietà o casa occupata vanno nei cons e pesano sul voto.',
+  'Non usare i criteri dell’affitto (contratto, cauzione, disponibilità, vincoli sull’inquilino).',
   'Lo score valuta LA CASA (tipologia, zona, prezzo, arredo, stato): NON abbassarlo per i vincoli sull’inquilino,',
   'che vanno solo in conflitto_inquilino (li gestisce l’app). Se ci sono, citali nei cons.',
   '',
@@ -175,6 +183,19 @@ export function normConflict(v: string | boolean | null | undefined): TenantConf
 }
 const toStr = (v: string | number | null): string | null => (v == null ? null : String(v).trim() || null);
 
+const SALE_FLAGS = ['asta', 'nuda proprietà', 'occupato', 'spese straordinarie', 'non conforme', 'da costruttore'];
+type SaleFields = Pick<ListingFields, 'rendita_catastale' | 'anno_costruzione' | 'vendita_flags'>;
+
+/** I campi di chi compra, solo se l'AI li ha scritti: un affitto resta com'era. */
+function saleFields(it: ItemT): SaleFields {
+  const out: SaleFields = {};
+  if (it.rendita_catastale && it.rendita_catastale > 0 && it.rendita_catastale < 100_000) out.rendita_catastale = it.rendita_catastale;
+  if (it.anno_costruzione && it.anno_costruzione >= 1500 && it.anno_costruzione <= 2100) out.anno_costruzione = Math.round(it.anno_costruzione);
+  const flags = (it.vendita_flags ?? []).map((f) => f.trim().toLowerCase()).filter((f) => SALE_FLAGS.includes(f));
+  if (flags.length) out.vendita_flags = [...new Set(flags)];
+  return out;
+}
+
 function toResult(it: ItemT): ScoreResult {
   return {
     ai: { score: it.score, verdict: it.verdict, pros: it.pros, cons: it.cons, worthVisit: it.worthVisit },
@@ -202,6 +223,7 @@ function toResult(it: ItemT): ScoreResult {
       // Un motivo senza esito leggibile vale come conflitto: il motivo si scrive solo in quel caso.
       conflitto_inquilino: normConflict(it.conflitto_inquilino) ?? (it.motivo_conflitto?.trim() ? 'si' : null),
       motivo_conflitto: it.motivo_conflitto?.trim() || null,
+      ...saleFields(it),
     },
   };
 }

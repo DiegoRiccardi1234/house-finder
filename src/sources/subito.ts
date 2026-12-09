@@ -151,7 +151,7 @@ export const subito: Source & { pageUrl(p: SearchProfile, n: number): string } =
   buildUrl(p) {
     // `cityPath` solleva se la città non è nell'elenco: prima qui nasceva
     // `https://www.subito.it/undefined`, cioè una scansione che gira e non trova mai niente.
-    const base = `https://www.subito.it/${cityPath(p.city, 'subito')}`;
+    const base = `https://www.subito.it/${cityPath(p.city, 'subito', p.contratto)}`;
     const q = new URLSearchParams({ order: 'datedesc' }); // più recenti
     if (p.maxPrice) {
       q.set('ps', '0');
@@ -160,6 +160,8 @@ export const subito: Source & { pageUrl(p: SearchProfile, n: number): string } =
     // Verificato dal vivo (26/11): rs/re = locali minimi/massimi (Torino ≤700: da 356 a 201 annunci).
     if (p.minRooms) q.set('rs', String(p.minRooms));
     if (p.maxRooms) q.set('re', String(p.maxRooms));
+    // Verificato dal vivo il 09/12: `advt=0` = solo privati, un filtro vero (le agenzie spariscono).
+    if (p.privati) q.set('advt', '0');
     return `${base}?${q.toString()}`;
   },
 
