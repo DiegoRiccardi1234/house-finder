@@ -253,6 +253,7 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
   const [items, setItems] = useState<StoredListing[]>([]);
   const [autoDismissed, setAutoDismissed] = useState(0);
   const [total, setTotal] = useState(0);
+  const [privateCount, setPrivateCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -272,11 +273,12 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     setError(null);
     api
       .listingsWithHidden(effective, ac.signal)
-      .then(({ items: rows, autoDismissed: hidden, total: all }) => {
+      .then(({ items: rows, autoDismissed: hidden, total: all, privateCount: priv }) => {
         if (ac.signal.aborted) return;
         setItems(rows);
         setAutoDismissed(hidden);
         setTotal(all);
+        setPrivateCount(priv);
       })
       .catch((e: Error) => {
         if (ac.signal.aborted || e.name === 'AbortError') return;
@@ -313,7 +315,7 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     }
   }, []);
 
-  return { items, autoDismissed, total, loading, error, actionError, refresh, setStatus, setNote };
+  return { items, autoDismissed, total, privateCount, loading, error, actionError, refresh, setStatus, setNote };
 }
 
 /**

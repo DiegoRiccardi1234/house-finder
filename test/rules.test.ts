@@ -242,6 +242,16 @@ test('stessa casa su due portali: ne resta una, l\'altra è un doppione col link
   assert.equal(back.status, 'new');
   assert.match(copy.auto!.reason, /è già in lista su Immobiliare/);
   assert.deepEqual(back.alsoIn, ['https://www.idealista.it/16']);
+
+  // Scartata per com'è la casa (seminterrato): la copia mai votata sull'altro portale non torna in
+  // lista al suo posto (09/12, Pagliani 19).
+  const semi = on('idealista', '17', { indirizzo: 'via Pagliani 19', piano: 'seminterrato', arredato: 'sì' }, {}, 72);
+  const unscored = on('immobiliare', '18', { indirizzo: 'via Pagliani 19' }, { ai: null, status: 'dismissed', auto: { rule: 'doppione', reason: 'x', at: NOW } });
+  unscored.fields = { ...unscored.fields!, piano: null, arredato: null };
+  applyRules([semi, unscored], { ...profile(), requisiti: { escludiSeminterrato: true } }, NOW);
+  assert.equal(semi.auto?.rule, 'requisito');
+  assert.equal(unscored.status, 'dismissed');
+  assert.match(unscored.auto!.reason, /è già scartata su Idealista \(piano seminterrato/);
 });
 
 test('Facebook senza prezzo: scartato (06/12); con prezzo, o con una cifra che l\'AI deve ancora leggere, resta', () => {
@@ -535,4 +545,47 @@ test('doppione fra portali: la casa tenuta rifà il voto col testo della copia, 
   const ide2 = on('idealista', '4', 58);
   applyRules([imm2, ide2], profile(), NOW);
   assert.equal(imm2.textChanged, undefined);
+});
+
+test('votoMinimo: sotto la soglia del profilo scartato col motivo; senza, vale 10 come prima', async () => {
+  const { checkRules } = await import('../src/core/rules.js');
+  const p = { searches: [{ id: 'b', city: 'torino', label: 'Torino · bilocale', maxPrice: 700 }], zones: [], musts: [], notes: '' };
+  const rec = (score: number) => ({
+    key: 'k', listing: { source: 'subito', id: '1', url: 'u', title: 'Bilocale', price: 600 },
+    ai: { score, verdict: 'Zona lontana.', pros: [], cons: [], worthVisit: false }, fields: null, visionSummary: null, photos: [],
+    channel: 'subito', firstSeen: '', lastSeen: '', status: 'new' as const, notified: false, city: 'torino',
+  });
+  assert.equal(checkRules(rec(35), p), null, 'default 10: resta');
+  assert.equal(checkRules(rec(5), p)?.rule, 'voto');
+  const v = checkRules(rec(35), { ...p, votoMinimo: 40 });
+  assert.equal(v?.rule, 'voto');
+  assert.equal(v?.reason, 'voto 35, sotto il tuo minimo di 40: zona lontana');
+  assert.equal(checkRules(rec(40), { ...p, votoMinimo: 40 }), null);
+});
+
+test('requisiti: arredato obbligatorio e niente seminterrati; dato mancante resta con «da chiedere»', async () => {
+  const { checkRules, applyRules } = await import('../src/core/rules.js');
+  const { isBasement } = await import('../src/core/requirements.js');
+  const p = {
+    searches: [{ id: 'b', city: 'torino', label: 'Torino · bilocale', maxPrice: 700 }], zones: [], musts: [], notes: '',
+    requisiti: { arredato: 'obbligatorio' as const, escludiSeminterrato: true },
+  };
+  const rec = (fields: Record<string, unknown> | null, id = '1') => ({
+    key: `subito:${id}`, listing: { source: 'subito', id, url: `u${id}`, title: 'Bilocale', price: 600 },
+    ai: { score: 70, verdict: 'ok', pros: [], cons: [], worthVisit: true }, fields: fields as never, visionSummary: null, photos: [],
+    channel: 'subito', firstSeen: '', lastSeen: '', status: 'new' as const, notified: false, city: 'torino',
+  });
+  assert.equal(checkRules(rec({ arredato: 'no' }), p)?.rule, 'requisito');
+  assert.equal(checkRules(rec({ arredato: 'parziale' }), p), null);
+  assert.equal(checkRules(rec({ arredato: null }), p), null, 'nel dubbio non si scarta');
+  assert.equal(checkRules(rec({ arredato: 'sì', piano: 'seminterrato' }), p)?.reason, 'piano seminterrato: niente seminterrati');
+  assert.equal(checkRules(rec({ arredato: 'sì', piano: 'rialzato' }), p), null);
+  assert.equal(checkRules(rec({ arredato: 'sì', piano: 'terra' }), p), null, 'il piano terra lo giudica l\'AI');
+  assert.equal(checkRules(rec({ arredato: 'no' }), { ...p, requisiti: undefined }), null, 'senza requisiti: come prima');
+  for (const s of ['seminterrato', 'Interrato', 'piano -1', 'S1']) assert.equal(isBasement(s), true, s);
+  for (const s of ['terra', 'rialzato', '1', '3° piano', 'ultimo', null]) assert.equal(isBasement(s), false, String(s));
+  const list = [rec({ arredato: null }, 'a'), rec({ arredato: 'sì' }, 'b')];
+  applyRules(list as never, p, '2026-12-09T10:00:00Z');
+  assert.deepEqual((list[0] as { daChiedere?: string[] }).daChiedere, ['arredamento']);
+  assert.equal((list[1] as { daChiedere?: string[] }).daChiedere, undefined);
 });

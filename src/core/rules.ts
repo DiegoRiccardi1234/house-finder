@@ -4,7 +4,8 @@ import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
 import { speseFromDesc, budgetLimits, monthlyCost } from './budget.js';
-import { transitKey, withinCommute } from './transit.js';
+import { transitKey, savesOutsideArea } from './transit.js';
+import { checkRequirements } from './requirements.js';
 import { pairKey } from './walk.js';
 import { contactOf, isPaidService, paidServiceNames, sameHouseAs, samePortalHouse } from './contact.js';
 import { FB_MAX_POST_AGE_DAYS } from '../config/facebook.js';
@@ -195,13 +196,17 @@ function missingFbPrice(rec: StoredListing): boolean {
   return !/\d{3}/.test(text);
 }
 
-/** Minuti a piedi o coi mezzi entro le soglie, calcolati per la posizione e il riferimento di adesso. */
+/**
+ * Fuori dall'area ma vicina davvero: minuti a piedi o coi mezzi entro le soglie, calcolati per la
+ * posizione e il riferimento di adesso. Con `fuoriArea: 'piedi-o-preferite'` contano solo i piedi
+ * e le linee preferite dirette (`savesOutsideArea`).
+ */
 export function reachable(rec: StoredListing, p: Profile, city: string | null): boolean {
   const ref = zonesFor(city, p)?.riferimento;
   if (!p.commute || !ref || !rec.geo || !preciseEnough(rec.geo)) return false;
   const walk = rec.walk?.pair === pairKey(rec.geo, ref) ? rec.walk.min : null;
   const transit = rec.transit?.pair === transitKey(rec.geo, ref, p.commute) ? rec.transit : null;
-  return withinCommute(p.commute, walk, transit);
+  return savesOutsideArea(p.commute, walk, transit);
 }
 
 /** L'affitto al mese: il prezzo del portale se è vero, altrimenti quello letto dall'AI. */
@@ -287,6 +292,9 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
     }
   }
 
+  const req = checkRequirements(rec, p.requisiti);
+  if (req.violation) return { rule: 'requisito', reason: req.violation };
+
   const area = zonesFor(city, p)?.area?.polygon;
   if (area && area.length >= 3 && rec.geo) {
     if (preciseEnough(rec.geo) && !insidePolygon(rec.geo, area)) {
@@ -307,9 +315,12 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
 
   // Ultima: le regole sopra spiegano meglio. Qui restano commenti, richieste e mobili in vendita.
   const score = rec.ai?.score;
-  if (score != null && score < LOW_SCORE) {
+  const minimo = p.votoMinimo ?? LOW_SCORE;
+  if (score != null && score < minimo) {
     const why = rec.ai?.verdict?.trim().replace(/[.\s]+$/, '') || "per l'AI non è una casa in affitto adatta";
-    return { rule: 'voto', reason: `voto ${score}: ${why.charAt(0).toLowerCase()}${why.slice(1)}` };
+    // Sotto LOW_SCORE non è nemmeno una casa adatta; fra LOW_SCORE e il minimo scelto è il tuo filtro.
+    const soglia = score >= LOW_SCORE ? `, sotto il tuo minimo di ${minimo}` : '';
+    return { rule: 'voto', reason: `voto ${score}${soglia}: ${why.charAt(0).toLowerCase()}${why.slice(1)}` };
   }
 
   // Dopo tutte: un trilocale o un trasloco senza prezzo si spiega meglio con la sua regola.
@@ -364,6 +375,9 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 const sourceLabel = (s: string): string => SOURCE_LABEL[s] ?? s;
 
+/** Regole che dipendono da com'è la casa, non da dove o da chi la pubblica: valgono per tutte le sue copie. */
+const HOUSE_RULES: ReadonlySet<string> = new Set(['requisito', 'voto', 'inquilino', 'tipo', 'stanza', 'locali']);
+
 const REPOST_REASON ='doppione: lo stesso autore ha ripubblicato questa casa, resta il post con più dettagli';
 
 /**
@@ -390,6 +404,9 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     const rent = p.budget ? rentOf(rec) : null;
     if (rent != null) rec.cost = monthlyCost(rent, speseOf(rec), p.budget!);
     else delete rec.cost;
+    const ask = checkRequirements(rec, p.requisiti).daChiedere;
+    if (ask.length) rec.daChiedere = ask;
+    else delete rec.daChiedere;
   }
   // Per i servizi a pagamento: la stessa casa, se qualcun altro l'ha pubblicata ed è in archivio.
   for (const rec of list) {
@@ -461,9 +478,12 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     return d ? !d.v : rec.status !== 'dismissed';
   };
   // Contano anche le copie già gestite a mano (scartata, preferita, contattata): se hai scartato la
-  // casa su Subito, la stessa su Idealista non deve ricomparire fra i nuovi.
+  // casa su Subito, la stessa su Idealista non deve ricomparire fra i nuovi. E quelle scartate per
+  // com'è la casa (seminterrato, voto, inquilino): la copia mai votata non torna in lista al posto
+  // suo (09/12, Pagliani 19: seminterrato su Idealista, la copia Immobiliare ricompariva senza voto).
+  const houseRule = (r: StoredListing): boolean => HOUSE_RULES.has(decided.get(r)?.v?.rule ?? '');
   const done = new Set<StoredListing>();
-  const pool = list.filter((r) => isVisible(r) || !decided.has(r));
+  const pool = list.filter((r) => isVisible(r) || !decided.has(r) || houseRule(r));
   for (const rec of pool) {
     if (done.has(rec)) continue;
     const same = [rec, ...pool.filter((o) => o !== rec && !done.has(o) && samePortalHouse(rec, o))];
@@ -484,7 +504,10 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       // Lo stato che avrà a fine giro, non quello di prima: l'owner scartato da una regola può
       // tornare visibile proprio ora (06/12: «l'hai già scartata su Immobiliare» con la copia in lista).
       const ownerVisible = isVisible(owner!);
-      const gia = ownerVisible ? `è già in lista su ${dove}` : `l'hai già scartata su ${dove}`;
+      const ownerRule = decided.get(owner!)?.v;
+      const gia = ownerVisible
+        ? `è già in lista su ${dove}`
+        : ownerRule && HOUSE_RULES.has(ownerRule.rule) ? `è già scartata su ${dove} (${ownerRule.reason})` : `l'hai già scartata su ${dove}`;
       d.v = { rule: 'doppione', reason: `doppione: la stessa casa ${gia} (stessi prezzo, locali e m², stesso indirizzo)` };
       d.ask = null;
       if (ownerVisible && !owner!.alsoIn?.includes(r.listing.url)) {

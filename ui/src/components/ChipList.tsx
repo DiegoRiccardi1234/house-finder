@@ -17,6 +17,7 @@ export function ChipList({
   values,
   onChange,
   placeholder,
+  frasi = false,
 }: {
   label: string;
   hint?: string;
@@ -24,13 +25,14 @@ export function ChipList({
   values: string[];
   onChange: (next: string[]) => void;
   placeholder?: string;
+  /** Ogni voce è una frase intera: niente divisione sulle virgole («Bilocale, o monolocale con cucina separata»). */
+  frasi?: boolean;
 }) {
   const [testo, setTesto] = useState('');
 
   const aggiungi = (): void => {
     // Si accetta anche un elenco incollato: chi arriva da un file di testo ha le virgole in mano.
-    const nuovi = testo
-      .split(',')
+    const nuovi = (frasi ? [testo] : testo.split(','))
       .map((s) => s.trim())
       .filter(Boolean);
     if (nuovi.length === 0) return;

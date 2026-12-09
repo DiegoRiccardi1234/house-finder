@@ -46,13 +46,28 @@ import { JobBusyError, JobManager, type JobId } from './jobs.js';
  * browser (`install-browsers.bat`).
  */
 
-/** Etichette pulite e senza doppioni: le liste arrivano da campi di testo, non da un database. */
-function cleanList(v: unknown): string[] {
+/** Lunghezze massime, uguali a quelle dell'agente (`agent/service.ts`): un criterio è una frase, un quartiere un nome. */
+export const MUST_MAX = 500;
+export const ZONE_MAX = 200;
+
+/**
+ * Etichette pulite e senza doppioni: le liste arrivano da campi di testo, non da un database.
+ * Quelle troppo lunghe finiscono in `tooLong`: fino alla 1.10.7 un criterio da 60 caratteri in su
+ * spariva in silenzio al salvataggio (09/12, «Bilocale; monolocale solo se cucina o notte separata…»).
+ */
+function cleanList(v: unknown, max: number, tooLong?: string[]): string[] {
   if (!Array.isArray(v)) return [];
-  const out = v
-    .filter((x): x is string => typeof x === 'string')
-    .map((x) => x.trim())
-    .filter((x) => x.length > 0 && x.length < 60);
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== 'string') continue;
+    const s = x.trim();
+    if (!s) continue;
+    if (s.length > max) {
+      tooLong?.push(s);
+      continue;
+    }
+    out.push(s);
+  }
   return Array.from(new Set(out));
 }
 
@@ -262,14 +277,15 @@ export function createSetupRouter(
       });
     }
 
+    const tooLong: string[] = [];
     const zones: CityZones[] = (Array.isArray(b.zones) ? b.zones : [])
       .map((z) => z as Partial<CityZones>)
       .filter((z) => typeof z.city === 'string')
       .map((z) => {
         const out: CityZones = {
           city: (z.city as string).trim().toLowerCase(),
-          keep: cleanList(z.keep),
-          avoid: cleanList(z.avoid),
+          keep: cleanList(z.keep, ZONE_MAX, tooLong),
+          avoid: cleanList(z.avoid, ZONE_MAX, tooLong),
         };
         const area = cleanArea(z.area);
         const riferimento = cleanLandmark(z.riferimento);
@@ -279,17 +295,19 @@ export function createSetupRouter(
       });
 
     // Chi cerca casa e soglia passano dallo stesso normalizzatore della lettura da disco.
-    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso });
+    const extra = normalizeProfile({ searches: [], tenant: b.tenant, askThreshold: b.askThreshold, budget: b.budget, commute: b.commute, ingresso: b.ingresso, votoMinimo: b.votoMinimo, requisiti: b.requisiti });
     const profile: Profile = {
       searches,
       zones,
-      musts: cleanList(b.musts),
+      musts: cleanList(b.musts, MUST_MAX, tooLong),
       notes: typeof b.notes === 'string' ? b.notes : '',
       ...(extra.tenant ? { tenant: extra.tenant } : {}),
       ...(extra.askThreshold != null ? { askThreshold: extra.askThreshold } : {}),
       ...(extra.budget ? { budget: extra.budget } : {}),
       ...(extra.commute ? { commute: extra.commute } : {}),
       ...(extra.ingresso ? { ingresso: extra.ingresso } : {}),
+      ...(extra.votoMinimo != null ? { votoMinimo: extra.votoMinimo } : {}),
+      ...(extra.requisiti ? { requisiti: extra.requisiti } : {}),
     };
 
     // I criteri che l'AI legge prima e dopo: se cambiano, la lista si rivota (`markCriteriaChanged`).
@@ -310,6 +328,7 @@ export function createSetupRouter(
       // Le righe lasciate a metà venivano buttate in silenzio: dopo il salvataggio sparivano e
       // basta. Ora chi salva sa che cosa non è stato tenuto e perché.
       ...(scartate.length ? { skipped: scartate } : {}),
+      ...(tooLong.length ? { tooLong } : {}),
     });
   });
 

@@ -78,7 +78,7 @@ export function Dashboard({
   onArchiveChanged: () => void;
   onAddListing: (url: string) => Promise<string | null>;
 }) {
-  const { items, autoDismissed, total, loading, error, actionError, refresh, setStatus, setNote } = useListings(filters, refreshToken, onArchiveChanged);
+  const { items, autoDismissed, total, privateCount, loading, error, actionError, refresh, setStatus, setNote } = useListings(filters, refreshToken, onArchiveChanged);
   const [searches, setSearches] = useState<SearchProfile[]>([]);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [cities, setCities] = useState<CityOption[]>([]);
@@ -130,6 +130,7 @@ export function Dashboard({
             onChange={onFilters}
             count={items.length}
             hidden={autoDismissed}
+            privateCount={privateCount}
             searches={searches}
             channels={channels}
             cities={cities}

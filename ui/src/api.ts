@@ -100,7 +100,12 @@ export const api = {
   listingsWithHidden: async (f: ListingFilters, signal?: AbortSignal) => {
     const r = await fetch(`/api/listings${buildQuery(f)}`, { signal });
     const items = await json<StoredListing[]>(r);
-    return { items, autoDismissed: Number(r.headers.get('X-Auto-Dismissed') ?? 0), total: Number(r.headers.get('X-Total-Listings') ?? items.length) };
+    return {
+      items,
+      autoDismissed: Number(r.headers.get('X-Auto-Dismissed') ?? 0),
+      total: Number(r.headers.get('X-Total-Listings') ?? items.length),
+      privateCount: r.headers.has('X-Private-Count') ? Number(r.headers.get('X-Private-Count')) : null,
+    };
   },
 
   /** Riapplica le regole del profilo all'archivio (non usa l'AI). */

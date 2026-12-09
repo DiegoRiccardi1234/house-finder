@@ -854,7 +854,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
  * taglia (`DESC_MAX` in `ai/score.ts`).
  */
 export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null, copies: Listing[] = []): Listing {
-  const mezzi = transit ? `MEZZI: ${transitLabel(transit)} fino al riferimento (orari GTT, calcolato dall'app)` : null;
+  const mezzi = transit ? `MEZZI: ${transitLabel(transit)}${transit.preferita ? ' (linea preferita, diretta)' : ''} fino al riferimento (orari del trasporto pubblico, calcolato dall'app)` : null;
   const head = [publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
   // La stessa casa su un altro portale: il suo testo può dire quello che qui manca (via Piazzi 16:
   // «transitorio 12 mesi» solo su Idealista). Il testo proprio si accorcia per farci stare la copia.

@@ -40,10 +40,25 @@ export interface TransitInfo {
   lines: string[];
   /** Per quale coppia di punti e quali impostazioni vale: se cambia, va rifatto. */
   pair: string;
+  /** Usa una delle linee preferite del profilo, senza cambi. */
+  preferita?: boolean;
 }
 
+/** Un percorso possibile come l'ha dato il servizio, prima di applicare le scelte del profilo. */
+export interface TransitOption {
+  min: number;
+  transfers: number;
+  lines: string[];
+  /** Usa almeno una linea extraurbana (passano di rado). */
+  extra?: boolean;
+}
+
+/** Le impostazioni del profilo che decidono quale percorso vale. */
+export type TransitPrefs = Pick<Commute, 'arrivo' | 'cambiMax'> & Partial<Pick<Commute, 'mezziMax' | 'lineePreferite' | 'escludiExtraurbani'>>;
+
 interface CacheEntry {
-  r: Omit<TransitInfo, 'pair'> | null;
+  /** Tutti i percorsi trovati (dalla 1.11: prima si salvava solo il più breve, e il tram 10 si perdeva). */
+  o: TransitOption[];
   at: string;
 }
 
@@ -81,7 +96,9 @@ function throttled<T>(delayMs: number, work: () => Promise<T>): Promise<T> {
 async function loadCache(path: string): Promise<Record<string, CacheEntry>> {
   if (cache && cacheFile === path) return cache;
   try {
-    cache = JSON.parse(await readFile(path, 'utf8')) as Record<string, CacheEntry>;
+    const all = JSON.parse(await readFile(path, 'utf8')) as Record<string, Partial<CacheEntry>>;
+    // Le voci di prima della 1.11 avevano solo il percorso già scelto: si rifanno.
+    cache = Object.fromEntries(Object.entries(all).filter(([, e]) => Array.isArray(e.o))) as Record<string, CacheEntry>;
   } catch {
     cache = {};
   }
@@ -90,9 +107,19 @@ async function loadCache(path: string): Promise<Record<string, CacheEntry>> {
 }
 
 const r4 = (n: number) => n.toFixed(4);
-/** 4 decimali ≈ 10 m: basta per i mezzi. Dentro anche ora d'arrivo e cambi, che cambiano la risposta. */
-export const transitKey = (from: Pick<GeoPoint, 'lat' | 'lng'>, to: Pick<GeoPoint, 'lat' | 'lng'>, c: Pick<Commute, 'arrivo' | 'cambiMax'>): string =>
-  `${r4(from.lat)},${r4(from.lng)}>${r4(to.lat)},${r4(to.lng)}@${c.arrivo}/${c.cambiMax}`;
+const coords = (from: Pick<GeoPoint, 'lat' | 'lng'>, to: Pick<GeoPoint, 'lat' | 'lng'>): string =>
+  `${r4(from.lat)},${r4(from.lng)}>${r4(to.lat)},${r4(to.lng)}`;
+
+/** La voce della cache: i percorsi grezzi dipendono solo dai punti e dall'ora d'arrivo. */
+const rawKey = (from: Pick<GeoPoint, 'lat' | 'lng'>, to: Pick<GeoPoint, 'lat' | 'lng'>, arrivo: string): string =>
+  `${coords(from, to)}@${arrivo}/v2`;
+
+/**
+ * Per quale coppia e quali scelte vale il percorso salvato sull'annuncio. 4 decimali ≈ 10 m. Dentro
+ * anche cambi, linee preferite ed extraurbani: se cambiano si rifà la scelta (dalla cache, senza rete).
+ */
+export const transitKey = (from: Pick<GeoPoint, 'lat' | 'lng'>, to: Pick<GeoPoint, 'lat' | 'lng'>, c: TransitPrefs): string =>
+  `${coords(from, to)}@${c.arrivo}/v2/${c.cambiMax}/${c.mezziMax ?? ''}/${c.escludiExtraurbani ? 'x' : ''}/${(c.lineePreferite ?? []).join('+')}`;
 
 // Feste nazionali e il patrono di Torino (24/06): in quei giorni gli orari sono festivi.
 const HOLIDAYS = new Set(['01-01', '01-06', '04-25', '05-01', '06-02', '06-24', '08-15', '11-01', '12-08', '12-25', '12-26']);
@@ -123,61 +150,118 @@ const MODE_LABEL: Record<string, string> = {
 interface MotisLeg { mode?: string; routeShortName?: string; displayName?: string; agencyName?: string }
 interface MotisItinerary { duration?: number; transfers?: number; legs?: MotisLeg[] }
 
-/** Il viaggio più corto con al massimo `cambiMax` cambi, che usi davvero un mezzo. */
-export function bestItinerary(its: MotisItinerary[], cambiMax: number): Omit<TransitInfo, 'pair'> | null {
-  let best: Omit<TransitInfo, 'pair'> | null = null;
+/**
+ * Tutti i percorsi che usano davvero un mezzo, uno per combinazione di linee (il più rapido).
+ * Il servizio ne dà 6-10 (`numItineraries`): verificato il 09/12, Crocetta → CSI dà bus 1511
+ * extraurbano 15 min, tram 10 25 min, bus 4N 24 min, bus 42 + 4N 21 min.
+ */
+export function itineraryOptions(its: MotisItinerary[]): TransitOption[] {
+  const byLines = new Map<string, TransitOption>();
   for (const it of its) {
     const legs = it.legs ?? [];
     const rides = legs.filter((l) => l.mode && l.mode !== 'WALK' && l.mode !== 'BIKE' && l.mode !== 'CAR');
     if (!rides.length || typeof it.duration !== 'number') continue;
     const transfers = it.transfers ?? Math.max(0, rides.length - 1);
-    if (transfers > cambiMax) continue;
     const min = Math.max(1, Math.round(it.duration / 60));
-    if (best && best.min <= min) continue;
     // «GTT Servizio Extraurbano» (es. 1511 Torino–Giaveno, visto il 06/12): passa più di rado, va detto.
+    const extra = rides.some((l) => /extraurban/i.test(l.agencyName ?? ''));
     const lines = rides.map((l) => `${MODE_LABEL[l.mode!] ?? l.mode!.toLowerCase()} ${l.routeShortName ?? l.displayName ?? ''}`.trim() + (/extraurban/i.test(l.agencyName ?? '') ? ' (extraurbano)' : ''));
-    best = { min, transfers, lines };
+    const key = lines.join('+');
+    const prev = byLines.get(key);
+    if (prev && prev.min <= min) continue;
+    byLines.set(key, extra ? { min, transfers, lines, extra } : { min, transfers, lines });
   }
-  return best;
+  return [...byLines.values()].sort((a, b) => a.min - b.min || a.transfers - b.transfers);
+}
+
+/** Quanto può costare in più, in minuti, evitare un cambio. */
+export const DIRECT_SLACK_MIN = 10;
+
+const lineName = (label: string): string => label.replace(/\s*\(extraurbano\)$/, '').trim().toLowerCase();
+
+/** La linea è fra le preferite? «10» vale per «tram 10» e «bus 10»; «tram 10» solo per il tram. */
+export function isPreferredLine(label: string, preferite: readonly string[] | undefined): boolean {
+  const name = lineName(label);
+  const short = name.split(' ').slice(1).join(' ');
+  return (preferite ?? []).some((p) => {
+    const want = p.trim().toLowerCase().replace(/\s+/g, ' ');
+    return want.includes(' ') ? want === name : want === short;
+  });
 }
 
 /**
- * Il viaggio coi mezzi. `'none'` = il servizio ha risposto e non c'è un percorso entro i cambi
- * (si ricorda, non si richiede); `null` = servizio giù o risposta strana (si riprova la volta dopo).
+ * Il percorso che vale per il profilo. Si scartano quelli oltre i cambi ammessi e, se chiesto, quelli
+ * extraurbani. Poi, nell'ordine: una linea preferita diretta entro il tempo massimo, un mezzo diretto
+ * entro il tempo massimo, il più rapido. Un viaggio diretto vale più di uno appena più corto col cambio.
+ */
+export function pickItinerary(options: TransitOption[], c: TransitPrefs): Omit<TransitInfo, 'pair'> | null {
+  const ok = options.filter((o) => o.transfers <= c.cambiMax && !(c.escludiExtraurbani && o.extra));
+  if (!ok.length) return null;
+  const max = c.mezziMax ?? Infinity;
+  const fastest = (list: TransitOption[]) => list.reduce((a, b) => (b.min < a.min ? b : a));
+  const preferred = ok.filter((o) => o.transfers === 0 && o.min <= max && o.lines.some((l) => isPreferredLine(l, c.lineePreferite)));
+  if (preferred.length) {
+    const o = fastest(preferred);
+    return { min: o.min, transfers: o.transfers, lines: o.lines, preferita: true };
+  }
+  // Diretto sì, ma non a ogni costo: al massimo 10 minuti più lento del più rapido.
+  const best = fastest(ok);
+  const direct = ok.filter((o) => o.transfers === 0 && o.min <= max && o.min <= best.min + DIRECT_SLACK_MIN);
+  const o = direct.length ? fastest(direct) : best;
+  return { min: o.min, transfers: o.transfers, lines: o.lines };
+}
+
+/** Compatibilità: il più rapido entro i cambi, senza preferenze. */
+export function bestItinerary(its: MotisItinerary[], cambiMax: number): Omit<TransitInfo, 'pair'> | null {
+  const ok = itineraryOptions(its).filter((o) => o.transfers <= cambiMax);
+  const o = ok[0];
+  return o ? { min: o.min, transfers: o.transfers, lines: o.lines } : null;
+}
+
+/**
+ * Il viaggio coi mezzi. `'none'` = il servizio ha risposto e non c'è un percorso che vada bene al
+ * profilo (si ricorda, non si richiede); `null` = servizio giù o risposta strana (si riprova la volta dopo).
+ * I percorsi grezzi restano in cache: cambiare cambi o linee preferite non richiede la rete.
  */
 export async function transitTrip(
   from: Pick<GeoPoint, 'lat' | 'lng'>,
   to: Pick<GeoPoint, 'lat' | 'lng'>,
-  c: Pick<Commute, 'arrivo' | 'cambiMax'>,
+  c: TransitPrefs,
   opts: TransitOptions = {},
 ): Promise<TransitInfo | 'none' | null> {
   const path = opts.cachePath ?? CACHE_PATH;
   const store = await loadCache(path);
   const pair = transitKey(from, to, c);
+  const raw = rawKey(from, to, c.arrivo);
   const now = opts.now ?? new Date();
-  const hit = store[pair];
-  if (hit && now.getTime() - Date.parse(hit.at) < CACHE_DAYS * 86_400_000) return hit.r ? { ...hit.r, pair } : 'none';
-  let r: Omit<TransitInfo, 'pair'> | null;
-  try {
-    const q = new URLSearchParams({
-      fromPlace: `${from.lat},${from.lng}`,
-      toPlace: `${to.lat},${to.lng}`,
-      time: nextWeekdayArrival(c.arrivo, now),
-      arriveBy: 'true',
-    });
-    const fetchFn = opts.fetchFn ?? fetch;
-    const body = await throttled(opts.delayMs ?? 1100, async () => {
-      const res = await fetchFn(`${TRANSIT_URL}?${q}`, { headers: HEADERS, signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()) as { itineraries?: MotisItinerary[] };
-    });
-    if (!Array.isArray(body.itineraries)) return null; // formato strano: si riprova la volta dopo
-    r = bestItinerary(body.itineraries, c.cambiMax);
-  } catch {
-    return null; // servizio giù o lento: niente cache, si riprova alla prossima scansione
+  const hit = store[raw];
+  let options: TransitOption[];
+  if (hit && now.getTime() - Date.parse(hit.at) < CACHE_DAYS * 86_400_000) {
+    options = hit.o;
+  } else {
+    try {
+      const q = new URLSearchParams({
+        fromPlace: `${from.lat},${from.lng}`,
+        toPlace: `${to.lat},${to.lng}`,
+        time: nextWeekdayArrival(c.arrivo, now),
+        arriveBy: 'true',
+        numItineraries: '10',
+      });
+      const fetchFn = opts.fetchFn ?? fetch;
+      const body = await throttled(opts.delayMs ?? 1100, async () => {
+        const res = await fetchFn(`${TRANSIT_URL}?${q}`, { headers: HEADERS, signal: AbortSignal.timeout(15_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as { itineraries?: MotisItinerary[] };
+      });
+      if (!Array.isArray(body.itineraries)) return null; // formato strano: si riprova la volta dopo
+      options = itineraryOptions(body.itineraries);
+    } catch {
+      return null; // servizio giù o lento: niente cache, si riprova alla prossima scansione
+    }
+    store[raw] = { o: options, at: now.toISOString() };
+    await writeJsonAtomic(path, store).catch(() => {});
   }
-  store[pair] = { r, at: now.toISOString() };
-  await writeJsonAtomic(path, store).catch(() => {});
+  const r = pickItinerary(options, c);
   return r ? { ...r, pair } : 'none';
 }
 
@@ -191,4 +275,14 @@ export function transitLabel(t: Pick<TransitInfo, 'min' | 'transfers' | 'lines'>
 export function withinCommute(c: Commute, walkMin: number | null | undefined, transit: TransitInfo | null | undefined): boolean {
   if (walkMin != null && walkMin <= c.aPiediMax) return true;
   return !!transit && transit.min <= c.mezziMax && transit.transfers <= c.cambiMax;
+}
+
+/**
+ * Fuori dall'area disegnata: resta? Con `fuoriArea: 'piedi-o-preferite'` vale solo il percorso a
+ * piedi o una linea preferita diretta entro il tempo massimo (Diego, 09/12: «il 10 mi porta al lavoro»).
+ */
+export function savesOutsideArea(c: Commute, walkMin: number | null | undefined, transit: TransitInfo | null | undefined): boolean {
+  if (c.fuoriArea !== 'piedi-o-preferite') return withinCommute(c, walkMin, transit);
+  if (walkMin != null && walkMin <= c.aPiediMax) return true;
+  return !!transit?.preferita && transit.transfers === 0 && transit.min <= c.mezziMax;
 }

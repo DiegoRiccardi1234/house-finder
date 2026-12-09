@@ -120,3 +120,80 @@ test('proposta dell\'agente: budget, spostamenti e ingresso (assenti = restano, 
   assert.equal(changed.ingresso, '2027-02-01');
   assert.equal(ProfileProposalSchema.safeParse({ searches: [], zones: [], musts: [], notes: '', commute: { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '9' } }).success, false);
 });
+
+test('1.11: linee preferite, voto minimo e requisiti si salvano; i criteri lunghi non spariscono in silenzio', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hf-111-'));
+  await mkdir(join(dir, 'local'), { recursive: true });
+  const prev = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  invalidateProfile();
+  try {
+    const store = await ListingStore.load(join(dir, 'listings.json'));
+    const app = createApp({ store, stateDir: dir });
+    const lungo = 'Bilocale; monolocale solo se la cucina o la zona notte sono separate (niente open space)';
+    const res = await request(app).put('/api/config/profile').send({
+      searches: [{ city: 'torino', label: 'Torino · bilocale', maxPrice: 700, minRooms: 2, maxRooms: 2, tipo: 'bilocale' }],
+      zones: [{ city: 'torino', keep: [], avoid: [] }],
+      musts: [lungo, 'x'.repeat(501)], notes: '',
+      commute: { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00', lineePreferite: ['tram 10', ' tram 10 ', ''], escludiExtraurbani: true, fuoriArea: 'piedi-o-preferite' },
+      votoMinimo: 40,
+      requisiti: { arredato: 'obbligatorio', escludiSeminterrato: true, inventato: true },
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.profile.musts, [lungo], 'una frase da 90 caratteri resta (prima spariva oltre i 60)');
+    assert.equal(res.body.tooLong.length, 1, 'quella oltre i 500 è segnalata');
+    assert.deepEqual(res.body.profile.commute.lineePreferite, ['tram 10']);
+    assert.equal(res.body.profile.commute.escludiExtraurbani, true);
+    assert.equal(res.body.profile.commute.fuoriArea, 'piedi-o-preferite');
+    assert.equal(res.body.profile.votoMinimo, 40);
+    assert.deepEqual(res.body.profile.requisiti, { arredato: 'obbligatorio', escludiSeminterrato: true });
+    assert.match(res.body.generated, /LINEE PREFERITE: tram 10/);
+    assert.match(res.body.generated, /REQUISITI/);
+  } finally {
+    if (prev === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prev;
+    invalidateProfile();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('1.11: senza i campi nuovi il profilo e i criteri restano quelli di prima', () => {
+  const p = normalizeProfile({ searches: [], zones: [], musts: [], notes: '', commute: { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' } });
+  assert.deepEqual(p.commute, { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' });
+  assert.equal(p.votoMinimo, undefined);
+  assert.equal(p.requisiti, undefined);
+  assert.doesNotMatch(renderCriteria(p), /LINEE PREFERITE|REQUISITI/);
+});
+
+test('1.11: una proposta dell\'agente non cancella voto minimo e requisiti', () => {
+  const current: Profile = { searches: [], zones: [], musts: [], notes: '', votoMinimo: 40, requisiti: { arredato: 'obbligatorio' } };
+  const merged = mergeProposal(current, ProfileProposalSchema.parse({ searches: [], zones: [], musts: [], notes: '' }));
+  assert.equal(merged.votoMinimo, 40);
+  assert.deepEqual(merged.requisiti, { arredato: 'obbligatorio' });
+});
+
+test('X-Private-Count: quanti privati con i filtri di adesso, prima di premere «Solo privati»', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hf-priv-'));
+  await mkdir(join(dir, 'local'), { recursive: true });
+  const prev = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  invalidateProfile();
+  try {
+    const store = await ListingStore.load(join(dir, 'listings.json'));
+    const add = (id: string, contatto: 'privato' | 'agenzia' | null) => {
+      const r = store.upsert({ source: 'subito', id, url: id, title: `Bilocale ${id}`, price: 600 }, '2026-12-09T10:00:00.000Z');
+      r.fields = { contatto } as never;
+    };
+    add('a', 'privato'); add('b', 'agenzia'); add('c', null);
+    const app = createApp({ store, stateDir: dir });
+    const all = await request(app).get('/api/listings?status=active');
+    assert.equal(all.body.length, 3);
+    assert.equal(all.headers['x-private-count'], '2', 'privato + contatto ignoto (nel dubbio si mostra)');
+    const only = await request(app).get('/api/listings?status=active&soloPrivati=1');
+    assert.equal(only.body.length, 2);
+    assert.equal(only.headers['x-private-count'], '2');
+  } finally {
+    if (prev === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prev;
+    invalidateProfile();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

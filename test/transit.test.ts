@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bestItinerary, nextWeekdayArrival, resetTransit, transitKey, transitLabel, transitTrip, withinCommute } from '../src/core/transit.js';
+import { bestItinerary, isPreferredLine, itineraryOptions, nextWeekdayArrival, pickItinerary, resetTransit, savesOutsideArea, transitKey, transitLabel, transitTrip, withinCommute } from '../src/core/transit.js';
 import { checkRules } from '../src/core/rules.js';
 import { pairKey } from '../src/core/walk.js';
 import type { Profile } from '../src/config/profile.js';
@@ -45,7 +45,9 @@ test('transitTrip: chiede una volta, poi cache; servizio giù = null senza cache
   const c = { arrivo: '09:00', cambiMax: 1 };
   const now = new Date('2026-12-06T10:00:00Z');
   const t = await transitTrip(from, to, c, { fetchFn: ok, cachePath, delayMs: 0, now });
-  assert.equal(t !== 'none' && t?.min, 20);
+  // Il tram 10 diretto (22 min) vince sul 4N + 14 col cambio (20 min): 2 minuti valgono un cambio in meno.
+  assert.equal(t !== 'none' && t?.min, 22);
+  assert.match(urls[0]!, /numItineraries=10/);
   assert.match(urls[0]!, /fromPlace=45\.0553%2C7\.6646&toPlace=45\.0389%2C7\.6476&time=2026-12-09T08%3A00%3A00Z&arriveBy=true/);
   await transitTrip(from, to, c, { fetchFn: ok, cachePath, delayMs: 0, now });
   assert.equal(urls.length, 1, 'seconda volta dalla cache');
@@ -57,7 +59,7 @@ test('transitTrip: chiede una volta, poi cache; servizio giù = null senza cache
   const urls2: string[] = [];
   const ok2 = (async (url: string) => { urls2.push(url); return new Response(JSON.stringify({ itineraries: ITS }), { status: 200 }); }) as unknown as typeof fetch;
   const t2 = await transitTrip(from, to, c, { fetchFn: ok2, cachePath: cache2, delayMs: 0, now });
-  assert.equal(t2 !== 'none' && t2?.min, 20);
+  assert.equal(t2 !== 'none' && t2?.min, 22);
   assert.equal(urls2.length, 1, 'dopo un errore si riprova');
 });
 
@@ -140,4 +142,96 @@ test('transitListings: prima i fuori area più vicini, «nessun percorso» non s
 test('bestItinerary: un bus extraurbano lo dice (06/12: 1511 Torino–Giaveno)', () => {
   const its = [{ duration: 840, transfers: 0, legs: [{ mode: 'WALK' }, { mode: 'BUS', routeShortName: '1511', agencyName: 'GTT Servizio Extraurbano' }, { mode: 'WALK' }] }];
   assert.deepEqual(bestItinerary(its, 1)?.lines, ['bus 1511 (extraurbano)']);
+});
+
+// Risposta vera di Transitous del 09/12 (Crocetta 45.0545,7.6610 → CSI), ridotta ai campi usati.
+const CROCETTA = [
+  { duration: 900, transfers: 0, legs: [{ mode: 'WALK' }, { mode: 'BUS', routeShortName: '1511', agencyName: 'GTT Servizio Extraurbano' }, { mode: 'WALK' }] },
+  { duration: 1500, transfers: 0, legs: [{ mode: 'WALK' }, { mode: 'TRAM', routeShortName: '10' }, { mode: 'WALK' }] },
+  { duration: 1440, transfers: 0, legs: [{ mode: 'WALK' }, { mode: 'BUS', routeShortName: '4N' }, { mode: 'WALK' }] },
+  { duration: 1260, transfers: 1, legs: [{ mode: 'WALK' }, { mode: 'BUS', routeShortName: '42' }, { mode: 'BUS', routeShortName: '4N' }, { mode: 'WALK' }] },
+  { duration: 1530, transfers: 0, legs: [{ mode: 'WALK' }, { mode: 'TRAM', routeShortName: '10' }, { mode: 'WALK' }] },
+];
+
+test('itineraryOptions: tutti i percorsi, uno per combinazione di linee, extraurbani segnati', () => {
+  const o = itineraryOptions(CROCETTA);
+  assert.equal(o.length, 4, 'il tram 10 due volte conta una volta');
+  assert.deepEqual(o[0], { min: 15, transfers: 0, lines: ['bus 1511 (extraurbano)'], extra: true });
+  assert.equal(o.find((x) => x.lines[0] === 'tram 10')?.min, 25, 'del tram 10 resta il più rapido');
+});
+
+test('pickItinerary: linee preferite dirette prima, extraurbani esclusi a richiesta, diretto entro 10 min', () => {
+  const o = itineraryOptions(CROCETTA);
+  const base = { arrivo: '09:00', cambiMax: 1, mezziMax: 25 };
+  // Come prima della 1.11: il più rapido, anche extraurbano.
+  assert.deepEqual(pickItinerary(o, base), { min: 15, transfers: 0, lines: ['bus 1511 (extraurbano)'] });
+  // Senza extraurbani: il 42 + 4N (21 min, 1 cambio) perde col 4N diretto (24 min).
+  assert.deepEqual(pickItinerary(o, { ...base, escludiExtraurbani: true }), { min: 24, transfers: 0, lines: ['bus 4N'] });
+  // Col tram 10 preferito: vince lui, segnato.
+  assert.deepEqual(pickItinerary(o, { ...base, escludiExtraurbani: true, lineePreferite: ['tram 10'] }), { min: 25, transfers: 0, lines: ['tram 10'], preferita: true });
+  // Preferita oltre il tempo massimo: non vale come preferita.
+  assert.equal(pickItinerary(o, { ...base, mezziMax: 20, lineePreferite: ['10'] })?.preferita, undefined);
+  // Diretto molto più lento del cambio: vince il cambio.
+  const slow = itineraryOptions([
+    { duration: 600, transfers: 1, legs: [{ mode: 'BUS', routeShortName: '1' }, { mode: 'BUS', routeShortName: '2' }] },
+    { duration: 1500, transfers: 0, legs: [{ mode: 'BUS', routeShortName: '3' }] },
+  ]);
+  assert.equal(pickItinerary(slow, base)?.min, 10);
+  assert.equal(pickItinerary([], base), null);
+  assert.equal(pickItinerary(o, { ...base, cambiMax: 0, escludiExtraurbani: true, lineePreferite: ['99'] })?.lines[0], 'bus 4N');
+});
+
+test('isPreferredLine: «10» vale per qualunque mezzo, «tram 10» solo per il tram', () => {
+  assert.equal(isPreferredLine('tram 10', ['10']), true);
+  assert.equal(isPreferredLine('bus 10', ['tram 10']), false);
+  assert.equal(isPreferredLine('Tram 10', ['tram  10'.replace(/\s+/g, ' ')]), true);
+  assert.equal(isPreferredLine('bus 1511 (extraurbano)', ['1511']), true);
+  assert.equal(isPreferredLine('bus 101', ['10']), false);
+  assert.equal(isPreferredLine('tram 10', undefined), false);
+});
+
+test('savesOutsideArea: con «piedi-o-preferite» fuori area salvano solo i piedi o una preferita diretta', () => {
+  const c = { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' };
+  const strict = { ...c, fuoriArea: 'piedi-o-preferite' as const, lineePreferite: ['tram 10'] };
+  const bus = { min: 20, transfers: 0, lines: ['bus 4N'], pair: 'p' };
+  const tram = { min: 24, transfers: 0, lines: ['tram 10'], pair: 'p', preferita: true };
+  assert.equal(savesOutsideArea(c, null, bus), true, 'default: come prima');
+  assert.equal(savesOutsideArea(strict, null, bus), false);
+  assert.equal(savesOutsideArea(strict, null, tram), true);
+  assert.equal(savesOutsideArea(strict, 28, null), true, 'a piedi entro la soglia');
+  assert.equal(savesOutsideArea(strict, null, { ...tram, min: 30 }), false);
+});
+
+test('transitKey: cambia con linee preferite ed extraurbani; la cache resta per i punti', async () => {
+  const from = { lat: 45.0545, lng: 7.661 }, to = { lat: 45.0382, lng: 7.6523 };
+  const base = { arrivo: '09:00', cambiMax: 1, mezziMax: 25 };
+  assert.notEqual(transitKey(from, to, base), transitKey(from, to, { ...base, lineePreferite: ['tram 10'] }));
+  assert.notEqual(transitKey(from, to, base), transitKey(from, to, { ...base, escludiExtraurbani: true }));
+  resetTransit();
+  const cachePath = join(tmpdir(), `transit-v2-${Date.now()}.json`);
+  let calls = 0;
+  const ok = (async () => { calls++; return new Response(JSON.stringify({ itineraries: CROCETTA }), { status: 200 }); }) as unknown as typeof fetch;
+  const now = new Date('2026-12-09T10:00:00Z');
+  const a = await transitTrip(from, to, base, { fetchFn: ok, cachePath, delayMs: 0, now });
+  const b = await transitTrip(from, to, { ...base, escludiExtraurbani: true, lineePreferite: ['10'] }, { fetchFn: ok, cachePath, delayMs: 0, now });
+  assert.equal(calls, 1, 'cambiare le scelte non richiede la rete');
+  assert.equal(a !== 'none' && a?.lines[0], 'bus 1511 (extraurbano)');
+  assert.equal(b !== 'none' && b?.preferita, true);
+  assert.notEqual(a !== 'none' && a?.pair, b !== 'none' && b?.pair);
+  // Solo extraurbani e li escludi: «nessun percorso».
+  const onlyX = { lat: 45.06, lng: 7.6 };
+  const okX = (async () => new Response(JSON.stringify({ itineraries: [CROCETTA[0]] }), { status: 200 })) as unknown as typeof fetch;
+  assert.equal(await transitTrip(onlyX, to, { ...base, escludiExtraurbani: true }, { fetchFn: okX, cachePath, delayMs: 0, now }), 'none');
+});
+
+test('cache: le voci di prima della 1.11 (solo il percorso scelto) si ignorano', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  resetTransit();
+  const cachePath = join(tmpdir(), `transit-old-${Date.now()}.json`);
+  const from = { lat: 45.0545, lng: 7.661 }, to = { lat: 45.0382, lng: 7.6523 };
+  await writeFile(cachePath, JSON.stringify({ '45.0545,7.6610>45.0382,7.6523@09:00/1': { r: { min: 15, transfers: 0, lines: ['bus 1511'] }, at: '2026-12-08T10:00:00Z' } }));
+  let calls = 0;
+  const ok = (async () => { calls++; return new Response(JSON.stringify({ itineraries: CROCETTA }), { status: 200 }); }) as unknown as typeof fetch;
+  await transitTrip(from, to, { arrivo: '09:00', cambiMax: 1 }, { fetchFn: ok, cachePath, delayMs: 0, now: new Date('2026-12-09T10:00:00Z') });
+  assert.equal(calls, 1);
 });

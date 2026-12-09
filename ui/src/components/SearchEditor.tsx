@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import type { Budget, CityZones, Commute, Landmark, LatLng, Profile, SearchKind, SearchRow, Tenant } from '../types';
+import type { Budget, CityZones, Commute, Landmark, LatLng, Profile, Requisiti, SearchKind, SearchRow, Tenant } from '../types';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card, CardHeader } from '../ui/Card';
@@ -78,6 +78,9 @@ function TriState({ label, value, onChange, yes, no, disabled }: { label: string
 const DEFAULT_BUDGET: Budget = { totale: 750, utenze: 70, tolleranza: 10 };
 const DEFAULT_COMMUTE: Commute = { aPiediMax: 30, mezziMax: 25, cambiMax: 1, arrivo: '09:00' };
 
+/** Linee scritte a mano, separate da virgole: «tram 10, 4N». */
+const linee = (s: string): string[] => s.split(',').map((x) => x.trim().replace(/\s+/g, ' ')).filter(Boolean).slice(0, 10);
+
 function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <label className="flex items-center gap-2 text-sm font-medium text-ink">
@@ -146,13 +149,58 @@ function CommuteFields({ value, onChange, hasReference }: { value: Commute | nul
               {(a) => <Input {...a} type="time" value={c.arrivo} onChange={(e) => onChange({ ...c, arrivo: e.target.value || c.arrivo })} />}
             </Field>
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Linee preferite" hint="Separate da virgole: «tram 10», o solo «10». Un viaggio diretto su queste vale di più.">
+              {(a) => <LineeInput {...a} value={c.lineePreferite ?? []} onChange={(l) => onChange({ ...c, lineePreferite: l.length ? l : undefined })} />}
+            </Field>
+            <div className="flex flex-col justify-end gap-2">
+              <Toggle on={!!c.escludiExtraurbani} onChange={(on) => onChange({ ...c, escludiExtraurbani: on || undefined })} label="Ignora le linee extraurbane (passano di rado)" />
+              <Toggle
+                on={c.fuoriArea === 'piedi-o-preferite'}
+                onChange={(on) => onChange({ ...c, fuoriArea: on ? 'piedi-o-preferite' : undefined })}
+                label="Fuori dall'area: solo a piedi o con una linea preferita diretta"
+              />
+            </div>
+          </div>
           <p className="text-xs text-muted">
-            I mezzi li calcola Transitous con gli orari GTT di un mercoledì qualunque. Si mandano solo le due posizioni.
+            I mezzi li calcola Transitous con gli orari del trasporto pubblico di un mercoledì qualunque. Si mandano solo le due posizioni.
             {!hasReference && ' Serve un punto di riferimento nella sezione «Dove».'}
           </p>
         </>
       )}
     </div>
+  );
+}
+
+/** Il campo delle linee: si scrive libero, si pulisce quando lo lasci (le virgole a metà non si perdono). */
+function LineeInput({ value, onChange, ...a }: { value: string[]; onChange: (l: string[]) => void; id?: string; 'aria-describedby'?: string }) {
+  const [testo, setTesto] = useState(value.join(', '));
+  return <Input {...a} value={testo} placeholder="tram 10" onChange={(e) => setTesto(e.target.value)} onBlur={() => { const l = linee(testo); setTesto(l.join(', ')); onChange(l); }} />;
+}
+
+function RequisitiFields({ value, onChange }: { value: Requisiti | null; onChange: (r: Requisiti | null) => void }) {
+  const r = value ?? {};
+  const set = (patch: Requisiti) => {
+    const next = { ...r, ...patch };
+    onChange(next.arredato || next.escludiSeminterrato ? next : null);
+  };
+  return (
+    <div className="flex flex-col gap-2 border-b border-hair pb-3">
+      <Toggle on={r.arredato === 'obbligatorio'} onChange={(on) => set({ arredato: on ? 'obbligatorio' : null })} label="Solo case arredate" />
+      <Toggle on={!!r.escludiSeminterrato} onChange={(on) => set({ escludiSeminterrato: on || null })} label="Niente seminterrati" />
+      <p className="text-xs text-muted">
+        Si scartano solo le case che scrivono il contrario. Se l'annuncio non lo dice, la casa resta con l'etichetta «da chiedere».
+      </p>
+    </div>
+  );
+}
+
+function VotoMinimoField({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+  const v = value ?? 10;
+  return (
+    <Field label={`Voto minimo per restare in lista: ${v}`} hint="Sotto questo voto la casa va fra gli scartati, con il motivo. Le ritrovi sempre lì.">
+      {(a) => <input {...a} type="range" min={10} max={70} step={5} value={v} onChange={(e) => onChange(Number(e.target.value) === 10 ? null : Number(e.target.value))} className="w-full max-w-md accent-[var(--accent)]" />}
+    </Field>
   );
 }
 
@@ -400,7 +448,9 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
       setGenerato(s.generated);
       setMsg({
         tono: 'ok',
-        testo: s.skipped?.length
+        testo: s.tooLong?.length
+          ? `Salvato, ma ${s.tooLong.length} voce/i troppo lunga/e non è/sono stata/e tenuta/e: «${s.tooLong[0]!.slice(0, 60)}…». Accorciala o mettila nelle istruzioni per l'AI.`
+          : s.skipped?.length
           ? `Salvato. Non ho tenuto ${s.skipped.length} riga/e incompleta/e.`
           : s.rulesApplied === false
             ? 'Salvato. C\'è una scansione in corso: gli annunci verranno ricontrollati con le regole nuove quando finisce.'
@@ -524,6 +574,11 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
         <IngressoField value={p.ingresso ?? null} onChange={(ingresso) => set({ ingresso })} />
       </Section>
 
+      <Section title="Requisiti e voto minimo" intro="Regole che l'app applica da sola, senza aspettare l'AI. Tutto il resto (piano, ascensore, balcone) lo giudica l'AI insieme alla casa.">
+        <RequisitiFields value={p.requisiti ?? null} onChange={(requisiti) => set({ requisiti })} />
+        <VotoMinimoField value={p.votoMinimo ?? null} onChange={(votoMinimo) => set({ votoMinimo })} />
+      </Section>
+
       <Section title="Irrinunciabili" intro="Quello su cui non transigi: l'AI penalizza forte chi non li rispetta.">
         <ul className="flex flex-col gap-2">
           {p.musts.map((m) => (
@@ -543,7 +598,7 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
             </li>
           ))}
         </ul>
-        <ChipList label="Aggiungine uno tuo" tone="ok" values={[]} onChange={(v) => { const nuovi = v.filter((x) => !p.musts.includes(x)); if (nuovi.length) set({ musts: [...p.musts, ...nuovi] }); }} />
+        <ChipList label="Aggiungine uno tuo" tone="ok" frasi placeholder="Una frase, poi Invio" values={[]} onChange={(v) => { const nuovi = v.filter((x) => !p.musts.includes(x)); if (nuovi.length) set({ musts: [...p.musts, ...nuovi] }); }} />
       </Section>
 
       <Card>

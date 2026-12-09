@@ -24,7 +24,9 @@ export const ProfileProposalSchema = z.object({
   // Facoltativi: assente = resta quello di adesso; null = tolto. Chiesto da Diego il 06/12: tutto
   // ciò che si imposta dall'app si può proporre anche dall'agente (e resta una proposta da confermare).
   budget: z.object({ totale: z.number().int().min(50).max(20000), utenze: z.number().int().min(0).max(2000), tolleranza: z.number().int().min(0).max(50) }).strict().nullable().optional(),
-  commute: z.object({ aPiediMax: z.number().int().min(0).max(120), mezziMax: z.number().int().min(0).max(120), cambiMax: z.number().int().min(0).max(5), arrivo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/) }).strict().nullable().optional(),
+  commute: z.object({ aPiediMax: z.number().int().min(0).max(120), mezziMax: z.number().int().min(0).max(120), cambiMax: z.number().int().min(0).max(5), arrivo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), lineePreferite: z.array(z.string().min(1).max(30)).max(10).optional(), escludiExtraurbani: z.boolean().optional(), fuoriArea: z.enum(['piedi-o-mezzi', 'piedi-o-preferite']).optional() }).strict().nullable().optional(),
+  votoMinimo: z.number().int().min(0).max(100).nullable().optional(),
+  requisiti: z.object({ arredato: z.literal('obbligatorio').nullable().optional(), escludiSeminterrato: z.boolean().nullable().optional() }).strict().nullable().optional(),
   ingresso: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 }).strict();
 /**
@@ -33,7 +35,7 @@ export const ProfileProposalSchema = z.object({
  * si conserva quello che c'è, altrimenti confermare una proposta lo cancellerebbe.
  */
 export function mergeProposal(current: Profile, proposal: z.infer<typeof ProfileProposalSchema>): Profile {
-  const { budget, commute, ingresso, ...rest } = proposal;
+  const { budget, commute, ingresso, votoMinimo, requisiti, ...rest } = proposal;
   const out: Profile = {
     ...rest,
     zones: proposal.zones.map((z) => {
@@ -48,6 +50,9 @@ export function mergeProposal(current: Profile, proposal: z.infer<typeof Profile
   if (b) out.budget = b;
   if (c) out.commute = c;
   if (i) out.ingresso = i;
+  const v = pick(votoMinimo, current.votoMinimo), r = pick(requisiti, current.requisiti);
+  if (v != null) out.votoMinimo = v;
+  if (r) out.requisiti = r;
   // Una città che la proposta non nomina perde le zone, ma non l'area disegnata a mano.
   for (const prev of current.zones) {
     if ((prev.area || prev.riferimento) && !out.zones.some((z) => z.city === prev.city)) {
@@ -116,7 +121,8 @@ function safeRecord(row: StoredListing, detail: boolean): Record<string, unknown
     ...(row.note ? { note: row.note.text } : {}),
     ...(row.cost ? { cost: row.cost } : {}),
     ...(row.walk ? { walkMin: row.walk.min } : {}),
-    ...(row.transit ? { transit: { min: row.transit.min, transfers: row.transit.transfers, lines: row.transit.lines } } : {}),
+    ...(row.transit ? { transit: { min: row.transit.min, transfers: row.transit.transfers, lines: row.transit.lines, ...(row.transit.preferita ? { preferita: true } : {}) } } : {}),
+    ...(row.daChiedere?.length ? { daChiedere: row.daChiedere } : {}),
     ...(row.warning ? { warning: row.warning } : {}),
   };
 }

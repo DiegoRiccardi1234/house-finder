@@ -382,6 +382,7 @@ export function ListingCard({
         {rec.transit && (
           <p className="text-sm text-ink-soft">
             {rec.transit.min} min coi mezzi: {rec.transit.lines.join(' + ')}
+            {rec.transit.preferita && <> <Badge tone="ok">linea preferita</Badge></>}
             <span className="text-faint">
               {' '}· {rec.transit.transfers === 0 ? 'nessun cambio' : rec.transit.transfers === 1 ? '1 cambio' : `${rec.transit.transfers} cambi`}
             </span>
@@ -399,9 +400,14 @@ export function ListingCard({
         )}
         {rec.outsideKm != null && rec.status !== 'dismissed' && (
           <p className="text-xs text-ink-soft">
-            <Badge tone="warn">fuori area</Badge> a {km(rec.outsideKm)} dal disegno, ma vicina a piedi o coi mezzi.
+            <Badge tone="warn">fuori area</Badge> a {km(rec.outsideKm)} dal disegno, ma vicina {rec.transit?.preferita ? 'con una linea preferita' : 'a piedi o coi mezzi'}.
           </p>
         )}
+        {rec.daChiedere?.length ? (
+          <p className="text-xs text-ink-soft">
+            <Badge tone="warn">da chiedere</Badge> {rec.daChiedere.join(', ')}: l'annuncio non lo dice.
+          </p>
+        ) : null}
         {rec.warning && (
           <p className="text-sm text-muted">
             <b className="font-medium text-ink-soft">Attenzione:</b> {rec.warning}.

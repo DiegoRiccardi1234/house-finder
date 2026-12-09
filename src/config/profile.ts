@@ -86,6 +86,24 @@ export interface Profile {
   commute?: Commute | null;
   /** Da quando serve la casa (AAAA-MM-GG): l'AI premia chi si libera in quel periodo, non scarta nessuno. */
   ingresso?: string | null;
+  /**
+   * Sotto questo voto l'annuncio è scartato in automatico (resta fra gli scartati, con il motivo).
+   * Assente = `LOW_SCORE` (10), cioè solo ciò che per l'AI non è nemmeno una casa adatta.
+   */
+  votoMinimo?: number | null;
+  /** Condizioni della casa che l'app applica da sola (vedi `core/requirements.ts`). */
+  requisiti?: Requisiti | null;
+}
+
+/**
+ * Condizioni dure sulla casa. Si scarta solo quando l'annuncio dice esplicitamente il contrario;
+ * un dato mancante tiene la casa in lista con l'etichetta «da chiedere».
+ */
+export interface Requisiti {
+  /** «obbligatorio» = le case scritte come NON arredate sono scartate. */
+  arredato?: 'obbligatorio' | null;
+  /** Scarta le case al piano seminterrato o interrato. */
+  escludiSeminterrato?: boolean | null;
 }
 
 /** Budget al mese tutto compreso: affitto + spese condominiali + utenze stimate. */
@@ -107,7 +125,21 @@ export interface Commute {
   cambiMax: number;
   /** «HH:MM». */
   arrivo: string;
+  /**
+   * Linee da preferire («tram 10», o solo «10»): un viaggio diretto su una di queste vale più degli
+   * altri, e con `fuoriArea: 'piedi-o-preferite'` è l'unico mezzo che tiene una casa fuori dall'area.
+   */
+  lineePreferite?: string[];
+  /** Ignora le linee extraurbane (passano di rado): non contano come «vicina coi mezzi». */
+  escludiExtraurbani?: boolean;
+  /**
+   * Fuori dall'area disegnata una casa resta se è vicina: `piedi-o-mezzi` (assente) = a piedi o con
+   * qualunque mezzo entro le soglie; `piedi-o-preferite` = a piedi, o con una linea preferita diretta.
+   */
+  fuoriArea?: FuoriArea;
 }
+
+export type FuoriArea = 'piedi-o-mezzi' | 'piedi-o-preferite';
 
 export const DEFAULT_ASK_THRESHOLD = 70;
 /** Valori proposti quando li si attiva dall'app (quelli scelti da Diego il 06/12). */
@@ -128,12 +160,28 @@ export function cleanCommute(v: unknown): Commute | null {
   const c = v as Partial<Commute> | null;
   if (!c || typeof c !== 'object') return null;
   const arrivo = typeof c.arrivo === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(c.arrivo) ? c.arrivo : DEFAULT_COMMUTE.arrivo;
-  return {
+  const out: Commute = {
     aPiediMax: num(c.aPiediMax, 0, 120) ?? DEFAULT_COMMUTE.aPiediMax,
     mezziMax: num(c.mezziMax, 0, 120) ?? DEFAULT_COMMUTE.mezziMax,
     cambiMax: num(c.cambiMax, 0, 5) ?? DEFAULT_COMMUTE.cambiMax,
     arrivo,
   };
+  const linee = Array.isArray(c.lineePreferite)
+    ? Array.from(new Set(c.lineePreferite.filter((l): l is string => typeof l === 'string').map((l) => l.trim().replace(/\s+/g, ' ')).filter((l) => l && l.length <= 30))).slice(0, 10)
+    : [];
+  if (linee.length) out.lineePreferite = linee;
+  if (c.escludiExtraurbani === true) out.escludiExtraurbani = true;
+  if (c.fuoriArea === 'piedi-o-preferite') out.fuoriArea = c.fuoriArea;
+  return out;
+}
+
+export function cleanRequisiti(v: unknown): Requisiti | null {
+  const r = v as Partial<Requisiti> | null;
+  if (!r || typeof r !== 'object') return null;
+  const out: Requisiti = {};
+  if (r.arredato === 'obbligatorio') out.arredato = 'obbligatorio';
+  if (r.escludiSeminterrato === true) out.escludiSeminterrato = true;
+  return Object.keys(out).length ? out : null;
 }
 
 /** Una data AAAA-MM-GG vera, o niente. */
@@ -202,6 +250,10 @@ export function normalizeProfile(saved: Partial<Profile>): Profile {
   if (commute) out.commute = commute;
   const ingresso = cleanDate(saved.ingresso);
   if (ingresso) out.ingresso = ingresso;
+  const votoMinimo = num(saved.votoMinimo, 0, 100);
+  if (votoMinimo != null) out.votoMinimo = votoMinimo;
+  const requisiti = cleanRequisiti(saved.requisiti);
+  if (requisiti) out.requisiti = requisiti;
   return out;
 }
 
@@ -450,8 +502,20 @@ export function renderCriteria(p: Profile): string {
       "- Usa i minuti A PIEDI e MEZZI calcolati dall'app quando ci sono; un solo mezzo diretto vale un po' più di un cambio.",
       '- Se una delle due soglie è rispettata la casa è VICINA: non mettere la distanza a piedi né un cambio ammesso nei contro e non abbassare il voto per la distanza.',
       '  Queste soglie valgono più di quanto dicono le note sulla distanza a piedi.',
-      '',
     );
+    if (c.lineePreferite?.length) {
+      out.push(`- LINEE PREFERITE: ${c.lineePreferite.join(', ')}. Se la riga MEZZI usa una di queste senza cambi è un pro (scrivilo); un viaggio con cambio vale meno di uno diretto.`);
+    }
+    if (c.escludiExtraurbani) out.push('- Le linee extraurbane non contano (passano di rado): l\'app non le usa per i minuti coi mezzi.');
+    out.push('');
+  }
+
+  const req = p.requisiti;
+  if (req && (req.arredato || req.escludiSeminterrato)) {
+    out.push("REQUISITI (li applica l'app: scarta solo le case che scrivono il contrario; un dato mancante NON abbassa il voto sotto 20):");
+    if (req.arredato) out.push('- Arredata: arredo parziale → contro, non scartare; arredo non scritto → «arredo da chiedere» nei contro.');
+    if (req.escludiSeminterrato) out.push('- Niente seminterrato o interrato. Piano terra, rialzato, ultimo piano senza ascensore: giudicali insieme al resto della casa.');
+    out.push('');
   }
 
   if (p.ingresso) {

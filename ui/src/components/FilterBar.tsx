@@ -89,6 +89,7 @@ export function FilterBar({
   onChange,
   count,
   hidden,
+  privateCount = null,
   searches,
   channels,
   cities,
@@ -100,6 +101,8 @@ export function FilterBar({
   count: number;
   /** Annunci tolti dalle regole del profilo: si dice quanti sono, non si nascondono in silenzio. */
   hidden: number;
+  /** Quanti annunci di privati con i filtri di adesso (`null` = non si sa). */
+  privateCount?: number | null;
   /** Le città vengono dai profili di ricerca configurati, non da una lista fissa. */
   searches: SearchProfile[];
   channels: ChannelMeta[];
@@ -117,7 +120,7 @@ export function FilterBar({
     filters.sqmMin, filters.sqmMax, filters.bagni, filters.days, filters.maxWalk, filters.city, filters.channel, filters.arredato,
   ].filter(Boolean).length
     + filters.piano.length
-    + [filters.ascensore, filters.aria, filters.autonomo, filters.soloPrivati, filters.inArea].filter(Boolean).length
+    + [filters.ascensore, filters.aria, filters.autonomo, filters.inArea].filter(Boolean).length
     + (filters.minScore > 0 ? 1 : 0);
 
   return (
@@ -172,6 +175,9 @@ export function FilterBar({
         <Button size="sm" variant="secondary" aria-expanded={more} onClick={() => setMore((v) => !v)}>
           {more ? 'Meno filtri' : extra ? `Altri filtri (${extra})` : 'Altri filtri'}
         </Button>
+        <Toggle on={filters.soloPrivati} onClick={() => set('soloPrivati', !filters.soloPrivati)}>
+          Solo privati{privateCount != null && !filters.soloPrivati ? ` (${privateCount})` : ''}
+        </Toggle>
         <p className="text-sm text-muted" role="status">
           <b className="font-medium text-ink">{count}</b> annunci
           {hidden > 0 && filters.status === 'active' && (
@@ -227,7 +233,6 @@ export function FilterBar({
               <Check checked={filters.ascensore} onChange={(v) => set('ascensore', v)}>Ascensore</Check>
               <Check checked={filters.aria} onChange={(v) => set('aria', v)}>Aria condizionata</Check>
               <Check checked={filters.autonomo} onChange={(v) => set('autonomo', v)}>Riscaldamento autonomo</Check>
-              <Check checked={filters.soloPrivati} onChange={(v) => set('soloPrivati', v)}>Solo privati</Check>
             </div>
           </fieldset>
 

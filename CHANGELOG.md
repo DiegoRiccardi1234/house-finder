@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-09
+
+### Added
+
+- Preferred public transport lines ("tram 10", or just "10"): a direct trip on one of them counts more,
+  and the AI is told so. The listing card marks it "linea preferita".
+- "Ignore regional lines": rare regional buses (e.g. GTT 1511) no longer make a house look close.
+- "Outside the area: only on foot or with a preferred line": with it on, a house outside the drawn area
+  stays only if work is within walking distance or reachable with a preferred line and no changes.
+- Minimum score: listings below it are dismissed automatically, with the reason, and stay among the
+  dismissed. Unset, it stays 10 as before.
+- House requirements the app applies by itself: "furnished only" and "no basements". A listing is
+  dismissed only when it says the opposite; when it does not say, it stays with a "to ask" label.
+- "Only private owners" is now a button next to the listing count, with how many private listings
+  match the current filters. Before it was hidden under "More filters".
+
+### Changed
+
+- Public transport: the app now keeps every route the planner returns (up to 10) instead of only the
+  fastest, then picks the one that fits the profile: a preferred direct line first, then a direct line
+  at most 10 minutes slower than the fastest, then the fastest. Changing these settings does not query
+  the planner again. Routes cached by earlier versions are fetched again once.
+- The AI scoring grid no longer hardcodes "not furnished = at most 25": requirements and must-haves
+  come from the profile, and data a listing does not state no longer drags the score down.
+
+### Fixed
+
+- Saving the profile silently dropped any must-have of 60 characters or more (and zone names as long).
+  Limits now match the agent's (500 for must-haves, 200 for zones), longer entries are reported after
+  saving, and a must-have typed with commas is no longer split into pieces.
+- When a listing was dismissed for what the house is (basement, low score, excluded tenant), its
+  never-scored copy on another portal came back into the list in its place. The copy now follows the
+  same decision, with the reason.
+
 ## [1.10.7] - 2026-12-09
 
 ### Changed

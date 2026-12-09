@@ -352,6 +352,9 @@ export function createApp(deps: AppDeps): Express {
     res.setHeader('X-Auto-Dismissed', String(all.filter((r) => r.status === 'dismissed' && r.auto).length));
     // Quanti in tutto: "archivio vuoto" e "filtri troppo stretti" sono due messaggi diversi.
     res.setHeader('X-Total-Listings', String(all.length));
+    // Quanti resterebbero con «Solo privati», con gli altri filtri di adesso: il tasto lo dice prima del clic.
+    const priv = req.query.soloPrivati === '1' ? list.length : queryListings(all, { ...(req.query as Record<string, unknown>), soloPrivati: '1' }, loadProfile()).length;
+    res.setHeader('X-Private-Count', String(priv));
     res.json(list);
   });
 

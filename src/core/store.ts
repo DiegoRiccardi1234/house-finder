@@ -65,6 +65,8 @@ export interface StoredListing {
   transit?: TransitInfo | null;
   /** La coppia (`transitKey`) per cui Transitous ha risposto «nessun percorso»: non si richiede. */
   transitNone?: string;
+  /** Cosa l'annuncio non dice e serve ai requisiti (`core/requirements.ts`): da chiedere. Rifatto dalle regole. */
+  daChiedere?: string[];
   /** Km fuori dall'area disegnata, quando resta visibile perché vicina a piedi o coi mezzi. */
   outsideKm?: number;
   /** Appunti dell'utente: mai letti dall'AI di voto, mai toccati da regole e scansioni. */
@@ -86,7 +88,7 @@ export interface StoredListing {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso' | 'info';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso' | 'info' | 'requisito';
   reason: string;
   at: string; // ISO
 }

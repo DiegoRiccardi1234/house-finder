@@ -65,7 +65,7 @@ export interface GeoPoint {
 }
 
 export interface AutoDecision {
-  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso' | 'info';
+  rule: 'tipo' | 'locali' | 'stanza' | 'prezzo' | 'area' | 'inquilino' | 'doppione' | 'servizio' | 'citta' | 'voto' | 'rimosso' | 'info' | 'requisito';
   reason: string;
   at: string;
 }
@@ -99,7 +99,9 @@ export interface StoredListing {
   /** Il conto al mese col budget tutto compreso. */
   cost?: MonthlyCost | null;
   /** Coi mezzi fino al riferimento (orari GTT, Transitous). */
-  transit?: { min: number; transfers: number; lines: string[] } | null;
+  transit?: { min: number; transfers: number; lines: string[]; preferita?: boolean } | null;
+  /** Cosa l'annuncio non dice e serve ai tuoi requisiti: da chiedere. */
+  daChiedere?: string[];
   /** Km fuori dall'area disegnata: resta perché vicina a piedi o coi mezzi. */
   outsideKm?: number;
   /** I tuoi appunti. */
@@ -292,6 +294,14 @@ export interface Profile {
   commute?: Commute | null;
   /** AAAA-MM-GG. */
   ingresso?: string | null;
+  /** Sotto questo voto: scartata. Assente = 10. */
+  votoMinimo?: number | null;
+  requisiti?: Requisiti | null;
+}
+
+export interface Requisiti {
+  arredato?: 'obbligatorio' | null;
+  escludiSeminterrato?: boolean | null;
 }
 
 /** Al mese tutto compreso: affitto + spese condominiali + utenze stimate. */
@@ -307,6 +317,9 @@ export interface Commute {
   mezziMax: number;
   cambiMax: number;
   arrivo: string;
+  lineePreferite?: string[];
+  escludiExtraurbani?: boolean;
+  fuoriArea?: 'piedi-o-mezzi' | 'piedi-o-preferite';
 }
 
 export interface ProfileState {
@@ -316,6 +329,8 @@ export interface ProfileState {
   configured: boolean;
   /** Righe incomplete non salvate: prima sparivano in silenzio. */
   skipped?: string[];
+  /** Voci troppo lunghe non salvate (criteri oltre 500 caratteri, quartieri oltre 200). */
+  tooLong?: string[];
   /** false = scansione in corso: le regole nuove le applica lei quando finisce. */
   rulesApplied?: boolean;
 }
