@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.5] - 2026-12-09
+
+### Fixed
+
+- Reading listing pages stopped after three removed listings in a row, as if the portal were blocking:
+  on the first 1.10.4 scan Immobiliare stopped at 41 of 139 pages, and two of the next ones were
+  listings already removed but still in the list. A removed listing is now marked as removed and the
+  reading goes on. When reading or the removed-listings check does stop, the log says the last answer
+  (for example "HTTP 403"), so a real block can be told apart.
+- The text of a duplicate copy on another portal now gets all the room left for the AI instead of a fixed
+  1000 characters: on via Piazzi 16 "12-month transitional, free from January 2027" was cut off.
+
 ## [1.10.4] - 2026-12-09
 
 ### Fixed

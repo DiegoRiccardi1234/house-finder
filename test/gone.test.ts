@@ -64,5 +64,15 @@ test('markGone: tre risposte incerte di fila da un portale = lo si lascia stare;
   assert.equal(gone, 1);
   assert.equal(visits.filter((v) => v.includes('immobiliare')).length, 3);
   assert.equal(list[7]!.goneAt, '2026-12-09T10:00:00.000Z');
-  assert.match(logs.at(-1)!, /3 alla prossima: immobiliare non risponde/);
+  assert.match(logs.at(-1)!, /3 alla prossima: immobiliare non risponde \(HTTP 403\)/);
+});
+
+test('assertListingPage: annuncio tolto = GoneError (non un blocco), altri errori col codice HTTP', async () => {
+  const { assertListingPage, GoneError } = await import('../src/sources/page-utils.js');
+  const page = (text: string) => ({ url: () => 'https://www.immobiliare.it/annunci/1/', evaluate: async () => text }) as never;
+  const res = (status: number) => ({ status: () => status }) as never;
+  await assertListingPage(page(''), 'immobiliare', res(200));
+  await assert.rejects(assertListingPage(page('La pagina che stai cercando non è presente sul nostro sito o non è più disponibile.'), 'immobiliare', res(404)), GoneError);
+  await assert.rejects(assertListingPage(page('Mansarda corso Dante'), 'immobiliare', res(403)), /HTTP 403/);
+  await assert.rejects(assertListingPage(page('Ci dispiace, questo annuncio non è più pubblicato'), 'idealista', res(404)), GoneError);
 });

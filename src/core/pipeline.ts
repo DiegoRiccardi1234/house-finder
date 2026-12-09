@@ -7,7 +7,7 @@ import { loadProfile, type Commute, type Profile } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { matches, isResidential } from './match.js';
 import { ListingStore, type StoredListing } from './store.js';
-import { scoreBatch, configured as aiConfigured, type ScoreResult } from '../ai/score.js';
+import { scoreBatch, configured as aiConfigured, DESC_MAX, type ScoreResult } from '../ai/score.js';
 import { describePhotos, visionConfigured } from '../ai/vision.js';
 import { cacheThumbs, isCachedThumb, pruneThumbs } from './thumbs.js';
 import { beginScoringTask, endScoringTask } from '../ai/endpoint-health.js';
@@ -16,6 +16,7 @@ import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.
 import { transitKey, transitLabel, transitTrip, type TransitInfo } from './transit.js';
 import { haversineKm } from './geo.js';
 import { readImmobiliareDetail } from '../sources/immobiliare.js';
+import { GoneError } from '../sources/page-utils.js';
 import { fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
 
 /**
@@ -785,11 +786,27 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         const todo = unread(src);
         if (!todo.length) return;
         if (todo.length > 30) log(`[${src}] pagine da leggere per intero: ${todo.length} (qualche secondo l'una, una volta sola)…`);
-        let read = 0, fails = 0;
+        let read = 0, fails = 0, gone = 0;
+        let lastError = '';
         for (const r of todo) {
           if (stopRequested(opts)) break;
           const before = r.listing.desc;
-          if (!(await read1(r).catch(() => false))) {
+          let ok = false;
+          try {
+            ok = await read1(r);
+          } catch (e) {
+            // Annuncio tolto: è una risposta, non un blocco. Lo scartano le regole a fine canale.
+            if (e instanceof GoneError) {
+              const at = new Date().toISOString();
+              r.goneAt = at;
+              r.goneCheckedAt = at;
+              gone++;
+              fails = 0;
+              continue;
+            }
+            lastError = (e as Error).message;
+          }
+          if (!ok) {
             if (++fails >= 3) break;
             continue;
           }
@@ -798,7 +815,9 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           changed(r, before);
           read++;
         }
-        log(`[${src}] pagine degli annunci in lista e delle copie: ${read}/${todo.length} lette${read < todo.length ? ` (le altre alla prossima: ${stopRequested(opts) ? 'scansione fermata' : 'il portale non risponde'})` : ''}`);
+        const left = todo.length - read - gone;
+        const why = stopRequested(opts) ? 'scansione fermata' : `il portale non risponde${lastError ? `, ultima risposta: ${lastError.slice(0, 80)}` : ''}`;
+        log(`[${src}] pagine degli annunci in lista e delle copie: ${read}/${todo.length} lette${gone ? ` · ${gone} tolti dal portale` : ''}${left ? ` (${left} alla prossima: ${why})` : ''}`);
       };
       if (active.some((s) => s.name === 'immobiliare') && !stopRequested(opts)) {
         const page = await ctx.newPage();
@@ -864,15 +883,20 @@ export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null
   const head = [publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
   // La stessa casa su un altro portale: il suo testo può dire quello che qui manca (via Piazzi 16:
   // «transitorio 12 mesi» solo su Idealista). Il testo proprio si accorcia per farci stare la copia.
-  const others = copies.filter((c) => c.desc?.trim()).map((c) => `STESSA CASA SU ${sourceName(c.source).toUpperCase()}: ${c.desc!.trim().slice(0, COPY_MAX)}`);
-  const own = others.length && l.desc ? l.desc.slice(0, OWN_MAX_WITH_COPIES) : l.desc;
+  // La copia prende tutto lo spazio che resta (09/12: con 1000 caratteri fissi, «transitorio 12 mesi» di
+  // via Piazzi restava fuori).
+  const withText = copies.filter((c) => c.desc?.trim());
+  const own = withText.length && l.desc ? l.desc.slice(0, OWN_MAX_WITH_COPIES) : l.desc;
+  const used = [...head, own].filter(Boolean).join('\n').length;
+  const room = withText.length ? Math.max(COPY_MIN, Math.floor((DESC_MAX - used) / withText.length) - 40) : 0;
+  const others = withText.map((c) => `STESSA CASA SU ${sourceName(c.source).toUpperCase()}: ${c.desc!.trim().slice(0, room)}`);
   const lines = [...head, own, ...others].filter(Boolean);
   return head.length || others.length ? { ...l, desc: lines.join('\n') } : l;
 }
 
-/** Con una copia doppione: quanto testo proprio e quanto della copia (l'AI ne legge `DESC_MAX`). */
+/** Con una copia doppione: il testo proprio si accorcia a tanto, la copia prende il resto di `DESC_MAX` (almeno `COPY_MIN`). */
 const OWN_MAX_WITH_COPIES = 1600;
-const COPY_MAX = 1000;
+const COPY_MIN = 600;
 const SOURCE_NAME: Record<string, string> = { subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista' };
 const sourceName = (s: string): string => SOURCE_NAME[s] ?? s;
 const isFbSource = (s: string): boolean => s === 'fb-group' || s === 'fb-marketplace';

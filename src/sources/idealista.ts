@@ -1,7 +1,7 @@
 import type { BrowserContext } from 'playwright';
 import type { Listing, SearchProfile, Source } from '../core/types.js';
 import { paginate } from './paging.js';
-import { gotoResilient, autoScroll, assertNotBlocked, NO_COSTS } from './page-utils.js';
+import { gotoResilient, autoScroll, assertNotBlocked, assertListingPage, NO_COSTS } from './page-utils.js';
 import { matches } from '../core/match.js';
 import { cityPath, isKnownCity } from '../config/cities.js';
 
@@ -98,7 +98,8 @@ export function mapCards(raw: RawCard[]): Listing[] {
 export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ text: string | null; advertiser: Listing['advertiser'] }> {
   const page = await ctx.newPage();
   try {
-    await gotoResilient(page, url);
+    const res = await gotoResilient(page, url);
+    await assertListingPage(page, 'idealista', res); // tolto → GoneError, altri errori col codice HTTP
     const detail = await page.evaluate(() => {
       const el =
         document.querySelector('.comment .adCommentsLanguage') ||

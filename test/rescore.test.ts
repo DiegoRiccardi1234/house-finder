@@ -116,3 +116,12 @@ test('store: «testo cambiato» resta fino al voto nuovo', async () => {
   assert.equal(store.upsert(l, '2026-12-09T11:00:00Z').textChanged, true);
   assert.equal(store.upsert(l, '2026-12-09T12:00:00Z', { ai: ai(70) }).textChanged, undefined);
 });
+
+test('forAi: testo proprio corto, la copia prende tutto lo spazio che resta (via Piazzi, 09/12)', () => {
+  const own = { source: 'immobiliare', id: '1', url: 'u', title: 't', price: 600, desc: 'Locazione bilocale via Giuseppe Piazzi n. 16' };
+  const long = 'a'.repeat(1100) + ' Contratto transitorio di 12 mesi. Libero da Gennaio 2027.';
+  const copy = { source: 'idealista', id: '2', url: 'v', title: 't', price: 600, desc: long };
+  const desc = forAi(own, null, null, null, [copy]).desc!;
+  assert.match(desc, /Libero da Gennaio 2027\.$/);
+  assert.ok(desc.length <= 3000);
+});

@@ -88,6 +88,8 @@ export async function markGone(
   // Un portale che risponde sempre «non si sa» (anti-bot) non va interrogato per altri cento annunci.
   const unknownInARow = new Map<string, number>();
   const blocked = new Set<string>();
+  // L'ultima risposta incerta per portale: nel log dice se è un blocco (403, nessuna risposta) o altro.
+  const lastUnknown = new Map<string, string>();
   if (candidates.length > 30) log(`[controllo] ${candidates.length} annunci non più nei risultati: apro le pagine (qualche secondo l'una)…`);
   for (const r of candidates) {
     if (signal?.aborted) break;
@@ -112,6 +114,7 @@ export async function markGone(
       // Non si sa: si riprova alla prossima scansione.
       const n = (unknownInARow.get(source) ?? 0) + 1;
       unknownInARow.set(source, n);
+      lastUnknown.set(source, status == null ? 'nessuna risposta' : `HTTP ${status}`);
       if (n >= GONE_MAX_UNKNOWN_IN_A_ROW) blocked.add(source);
       continue;
     }
@@ -124,7 +127,7 @@ export async function markGone(
   }
   if (candidates.length) {
     const left = candidates.length - checked;
-    const why = [blocked.size ? `${[...blocked].join(', ')} non risponde` : '', signal?.aborted ? 'scansione fermata' : ''].filter(Boolean).join(', ');
+    const why = [blocked.size ? [...blocked].map((b) => `${b} non risponde (${lastUnknown.get(b)})`).join(', ') : '', signal?.aborted ? 'scansione fermata' : ''].filter(Boolean).join(', ');
     log(`[controllo] ${candidates.length} annunci non più nei risultati: ${gone} tolti dal portale${left ? ` (${left} alla prossima: ${why})` : ''}`);
   }
   return gone;

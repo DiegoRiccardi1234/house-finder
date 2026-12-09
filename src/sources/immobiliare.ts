@@ -1,6 +1,6 @@
 import type { Page } from 'playwright';
 import type { GeoPoint, Listing, SearchProfile, Source } from '../core/types.js';
-import { gotoResilient, assertNotBlocked, NO_COSTS } from './page-utils.js';
+import { gotoResilient, assertNotBlocked, assertListingPage, NO_COSTS } from './page-utils.js';
 import { paginate } from './paging.js';
 import { readNextData } from './nextdata.js';
 
@@ -186,8 +186,9 @@ export function immobiliareDetailText(re: ImmDetailEstate | undefined, listDesc:
  * disponibilità; `NO_COSTS` se la scheda non le indica). Se non si legge, lancia.
  */
 export async function readImmobiliareDetail(page: Page, url: string, listDesc: string | null | undefined): Promise<string> {
-  await gotoResilient(page, url);
+  const res = await gotoResilient(page, url);
   await page.waitForTimeout(800);
+  await assertListingPage(page, 'immobiliare', res); // tolto → GoneError, altri errori col codice HTTP
   await assertNotBlocked(page);
   const d = await readNextData<{ props?: { pageProps?: { detailData?: { realEstate?: ImmDetailEstate } } } }>(page);
   const text = immobiliareDetailText(d?.props?.pageProps?.detailData?.realEstate, listDesc);

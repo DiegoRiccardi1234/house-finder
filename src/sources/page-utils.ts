@@ -1,4 +1,5 @@
 import type { Page, Response } from 'playwright';
+import { goneFromResponse } from '../core/gone.js';
 
 /** Naviga in modo tollerante e prova a chiudere i banner cookie. */
 export async function gotoResilient(page: Page, url: string): Promise<Response | null> {
@@ -70,6 +71,27 @@ export async function assertNotBlocked(page: Page): Promise<void> {
     }
     throw new BlockedError(host);
   }
+}
+
+/** La pagina dell'annuncio dice che non c'è più (vedi `core/gone.ts`): non è un errore di lettura. */
+export class GoneError extends Error {
+  constructor(url: string) {
+    super(`annuncio tolto dal portale: ${url}`);
+    this.name = 'GoneError';
+  }
+}
+
+/**
+ * Solleva `GoneError` se la pagina appena aperta è quella «annuncio non più disponibile». Il 09/12
+ * due annunci tolti di fila fermavano la lettura delle pagine come se il portale bloccasse.
+ * Con un'altra risposta d'errore solleva un errore che dice il codice HTTP, per il log.
+ */
+export async function assertListingPage(page: Page, source: string, res: Response | null): Promise<void> {
+  const status = res?.status() ?? null;
+  if (status != null && status < 400) return;
+  const text = await page.evaluate('document.body ? document.body.innerText.slice(0, 4000) : ""').then(String).catch(() => '');
+  if (goneFromResponse(source, status, text)) throw new GoneError(page.url());
+  throw new Error(`HTTP ${status ?? '?'}`);
 }
 
 /** Riga messa quando la scheda è stata letta ma non indica spese: segna «letta», non si riapre. */
