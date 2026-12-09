@@ -90,3 +90,29 @@ test('rescoreTargets: nessun tetto, tutti i mai valutati in lista (1.10.2)', () 
   const list = Array.from({ length: 150 }, (_, i) => rec(`n${i}`, { ai: undefined }));
   assert.equal(rescoreTargets(list).length, 150);
 });
+
+test('rescoreTargets: testo cambiato dopo il voto (pagina letta dopo, copia doppione), 1.10.4', () => {
+  const list = [rec('testo', { textChanged: true }), rec('uguale'), rec('scartato', { status: 'dismissed', textChanged: true })];
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['testo']);
+});
+
+test('forAi: il testo della stessa casa su un altro portale va in coda, il proprio si accorcia', () => {
+  const own = { source: 'immobiliare', id: '1', url: 'u', title: 't', price: 600, desc: 'x'.repeat(2000) };
+  const copy = { source: 'idealista', id: '2', url: 'v', title: 't', price: 600, desc: 'Contratto transitorio di 12 mesi' };
+  const lines = forAi(own, null, null, null, [copy, { ...copy, desc: '' }]).desc!.split('\n');
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0]!.length, 1600);
+  assert.equal(lines[1], 'STESSA CASA SU IDEALISTA: Contratto transitorio di 12 mesi');
+  assert.equal(forAi(own).desc, own.desc, 'senza copie il testo resta intero');
+});
+
+test('store: «testo cambiato» resta fino al voto nuovo', async () => {
+  const { ListingStore } = await import('../src/core/store.js');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const store = await ListingStore.load(join(tmpdir(), `hf-text-${process.pid}-${Date.now()}.json`));
+  const l = { source: 'immobiliare', id: '9', url: 'https://x/9', title: 'Bilocale', price: 600 };
+  store.upsert(l, '2026-12-09T10:00:00Z').textChanged = true;
+  assert.equal(store.upsert(l, '2026-12-09T11:00:00Z').textChanged, true);
+  assert.equal(store.upsert(l, '2026-12-09T12:00:00Z', { ai: ai(70) }).textChanged, undefined);
+});

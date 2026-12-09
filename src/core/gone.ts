@@ -26,8 +26,14 @@ const GONE_TEXT: Record<string, RegExp | null> = {
   idealista: /non è più pubblicato|non troviamo quello che stai cercando/i,
 };
 
-/** Al massimo tanti controlli per scansione: ogni pagina costa qualche secondo. */
-export const GONE_PER_RUN = 20;
+/**
+ * Nessun tetto per scansione (dalla 1.10.4): con 20 controlli a giro e ~130 annunci in lista non
+ * visti nei risultati, quelli di Idealista non venivano mai controllati (0 su 68 il 09/12) e gli
+ * annunci tolti restavano in lista. Ogni pagina costa qualche secondo; il ritmo lo dà il browser.
+ */
+export const GONE_PER_RUN = Infinity;
+/** Risposte incerte di fila dallo stesso portale oltre le quali lo si lascia stare per questo giro (blocco). */
+export const GONE_MAX_UNKNOWN_IN_A_ROW = 3;
 /** Lo stesso annuncio si ricontrolla dopo tanto (ore). */
 export const GONE_RECHECK_HOURS = 20;
 
@@ -75,9 +81,19 @@ export async function markGone(
   candidates: StoredListing[],
   nowIso: string,
   log: (m: string) => void = () => {},
+  signal?: AbortSignal,
 ): Promise<number> {
   let gone = 0;
+  let checked = 0;
+  // Un portale che risponde sempre «non si sa» (anti-bot) non va interrogato per altri cento annunci.
+  const unknownInARow = new Map<string, number>();
+  const blocked = new Set<string>();
+  if (candidates.length > 30) log(`[controllo] ${candidates.length} annunci non più nei risultati: apro le pagine (qualche secondo l'una)…`);
   for (const r of candidates) {
+    if (signal?.aborted) break;
+    const source = r.listing.source;
+    if (blocked.has(source)) continue;
+    checked++;
     let status: number | null = null;
     let text = '';
     const page = await ctx.newPage().catch(() => null);
@@ -91,14 +107,25 @@ export async function markGone(
     } finally {
       await page.close().catch(() => {});
     }
-    const verdict = goneFromResponse(r.listing.source, status, text);
-    if (verdict == null) continue; // non si sa: si riprova alla prossima scansione
+    const verdict = goneFromResponse(source, status, text);
+    if (verdict == null) {
+      // Non si sa: si riprova alla prossima scansione.
+      const n = (unknownInARow.get(source) ?? 0) + 1;
+      unknownInARow.set(source, n);
+      if (n >= GONE_MAX_UNKNOWN_IN_A_ROW) blocked.add(source);
+      continue;
+    }
+    unknownInARow.set(source, 0);
     r.goneCheckedAt = nowIso;
     if (verdict) {
       r.goneAt = nowIso;
       gone++;
     }
   }
-  if (candidates.length) log(`[controllo] ${candidates.length} annunci non più nei risultati: ${gone} tolti dal portale`);
+  if (candidates.length) {
+    const left = candidates.length - checked;
+    const why = [blocked.size ? `${[...blocked].join(', ')} non risponde` : '', signal?.aborted ? 'scansione fermata' : ''].filter(Boolean).join(', ');
+    log(`[controllo] ${candidates.length} annunci non più nei risultati: ${gone} tolti dal portale${left ? ` (${left} alla prossima: ${why})` : ''}`);
+  }
   return gone;
 }

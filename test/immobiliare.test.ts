@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { immGeo, mapResult, parseNextData, type ImmResult } from '../src/sources/immobiliare.js';
+import { immGeo, immobiliareDetailText, mapResult, parseNextData, type ImmResult } from '../src/sources/immobiliare.js';
 
 test('immobiliare immGeo: via + marker = via; senza via = quartiere; coordinate assenti o 0,0 = nessuna', () => {
   assert.deepEqual(immGeo({ latitude: 45.0451, longitude: 7.6512, address: 'via Tripoli', marker: 'marker' }),
@@ -73,4 +73,25 @@ test('immobiliare: chi pubblica, solo l\'agenzia dichiarata (visto dal vivo il 0
   assert.deepEqual(ag.advertiser, { company: true, name: 'Immobilia Avigliana' });
   assert.equal(mapResult(result({ advertiser: { agency: null } }))!.advertiser, null);
   assert.equal(mapResult(result())!.advertiser, null);
+});
+
+test('immobiliare: pagina dell\'annuncio = contratto in testa, testo completo, costi (via Piazzi 16, 09/12)', () => {
+  const re = {
+    contractValue: 'Affitto, transitorio',
+    properties: [{ description: 'CONTRATTO PER STUDENTI\n\nIn Via Giuseppe Piazzi…', costs: { condominiumExpenses: '€ 40/mese', heatingExpenses: '€ 540/anno' } }],
+  };
+  const list = 'Locazione bilocale via Giuseppe Piazzi n. 16, Torino\nSCHEDA: 2 locali · 44 m²\nCOSTI: vecchia riga';
+  assert.deepEqual(immobiliareDetailText(re, list)!.split('\n'), [
+    'CONTRATTO: Affitto, transitorio',
+    'Locazione bilocale via Giuseppe Piazzi n. 16, Torino',
+    'SCHEDA: 2 locali · 44 m²',
+    'CONTRATTO PER STUDENTI',
+    '',
+    'In Via Giuseppe Piazzi…',
+    'COSTI: Spese condominiali: € 40/mese · Spese riscaldamento: € 540/anno',
+  ]);
+  // Senza contratto, testo e costi: la pagina è letta comunque, i costi «non indicati».
+  assert.equal(immobiliareDetailText({ properties: [{}] }, 'Bilocale'), 'Bilocale\nCOSTI: non indicate nella scheda');
+  assert.equal(immobiliareDetailText({ properties: [] }, 'Bilocale'), null);
+  assert.equal(immobiliareDetailText(undefined, 'Bilocale'), null);
 });

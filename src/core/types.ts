@@ -38,6 +38,11 @@ export interface Listing {
   advertiser?: { company: boolean; name: string | null } | null;
   /** Quando è stato pubblicato, se la fonte lo dice (post FB: tooltip dell'orario). ISO. */
   postedAt?: string | null;
+  /**
+   * La pagina dell'annuncio è stata letta (testo completo, contratto, etichette, spese): non si
+   * riapre. Dalla 1.10.4: prima Immobiliare dava all'AI solo il riassunto dell'elenco (~110 caratteri).
+   */
+  detailRead?: boolean;
 }
 
 /**

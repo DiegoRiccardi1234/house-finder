@@ -15,7 +15,7 @@ import { knownContact, paidServiceNames, publisherNote } from './contact.js';
 import { minutesOf, pairKey, walkable, walkMeters, type WalkInfo } from './walk.js';
 import { transitKey, transitLabel, transitTrip, type TransitInfo } from './transit.js';
 import { haversineKm } from './geo.js';
-import { readImmobiliareCosts } from '../sources/immobiliare.js';
+import { readImmobiliareDetail } from '../sources/immobiliare.js';
 import { fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
 
 /**
@@ -229,10 +229,12 @@ export async function ingest(
     }
 
     // Stadio 2 (reasoning): la descrizione foto entra nel `desc` così il voto ne tiene conto.
+    const byUrl = recordsByUrl(store.all());
     const enriched = scoreTargets.map((l) => {
       const v = visions.get(dedupKey(l));
-      // FOTO prima del testo: la descrizione si taglia a 1500 caratteri, e in coda andava persa.
-      return forAi(l, v, store.get(dedupKey(l))?.walk, store.get(dedupKey(l))?.transit);
+      const prev = store.get(dedupKey(l));
+      // FOTO prima del testo: la descrizione si taglia (`DESC_MAX`), e in coda andava persa.
+      return forAi(l, v, prev?.walk, prev?.transit, prev ? portalCopiesOf(prev, byUrl).map((c) => c.listing) : []);
     });
     try {
       log(`[${channel}] valuto ${enriched.length} annunci con l'AI…`);
@@ -765,53 +767,59 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         }
       }
       if (depthChanged) await saveDepthMarks(depth);
-      // Annunci in lista mai aperti nella scheda (letti prima della 1.10.0, o oltre i vecchi tetti):
-      // spese e testo completo stanno solo lì. Tutti, una volta: la riga «COSTI:» segna la scheda letta.
-      // Tre schede di fila non lette = portale che blocca: si smette e si riprova alla scansione dopo.
+      // Pagine mai lette per intero: annunci in lista (letti prima della 1.10.4, quando di Immobiliare
+      // si prendevano solo le spese e di Idealista non le etichette) e copie doppione di una casa in
+      // lista, il cui testo va all'AI con quello della copia tenuta. Tutti, una volta (`detailRead`).
+      // Tre pagine di fila non lette = portale che blocca: si smette e si riprova alla scansione dopo.
+      // Il testo cambiato rifà il voto una volta (`textChanged`), della casa e della copia che l'ha assorbita.
+      const owners = copyOwners(opts.store.all());
       const unread = (src: string) => opts.store.all()
-        .filter((r) => r.listing.source === src && r.status !== 'dismissed' && !r.listing.desc?.includes('COSTI:'));
-      if (active.some((s) => s.name === 'immobiliare') && !stopRequested(opts)) {
-        const todo = unread('immobiliare');
-        if (todo.length) {
-          const page = await ctx.newPage();
-          let read = 0, fails = 0;
-          try {
-            for (const r of todo) {
-              if (stopRequested(opts)) break;
-              const costi = await readImmobiliareCosts(page, r.listing.url).catch(() => null);
-              if (!costi) {
-                if (++fails >= 3) break;
-                continue;
-              }
-              fails = 0;
-              r.listing.desc = [r.listing.desc, costi].filter(Boolean).join('\n');
-              read++;
-            }
-          } finally {
-            await page.close();
+        .filter((r) => r.listing.source === src && !r.listing.detailRead && (r.status !== 'dismissed' || owners.has(r.listing.url)));
+      const changed = (r: StoredListing, before: string | null | undefined) => {
+        if (r.listing.desc === before) return;
+        if (r.status !== 'dismissed' && r.ai) r.textChanged = true;
+        const owner = owners.get(r.listing.url);
+        if (owner?.ai) owner.textChanged = true;
+      };
+      const readAll = async (src: string, read1: (r: StoredListing) => Promise<boolean>) => {
+        const todo = unread(src);
+        if (!todo.length) return;
+        if (todo.length > 30) log(`[${src}] pagine da leggere per intero: ${todo.length} (qualche secondo l'una, una volta sola)…`);
+        let read = 0, fails = 0;
+        for (const r of todo) {
+          if (stopRequested(opts)) break;
+          const before = r.listing.desc;
+          if (!(await read1(r).catch(() => false))) {
+            if (++fails >= 3) break;
+            continue;
           }
-          log(`[immobiliare] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ` (le altre alla prossima: ${stopRequested(opts) ? 'scansione fermata' : 'il portale non risponde'})` : ''}`);
+          fails = 0;
+          r.listing.detailRead = true;
+          changed(r, before);
+          read++;
+        }
+        log(`[${src}] pagine degli annunci in lista e delle copie: ${read}/${todo.length} lette${read < todo.length ? ` (le altre alla prossima: ${stopRequested(opts) ? 'scansione fermata' : 'il portale non risponde'})` : ''}`);
+      };
+      if (active.some((s) => s.name === 'immobiliare') && !stopRequested(opts)) {
+        const page = await ctx.newPage();
+        try {
+          await readAll('immobiliare', async (r) => {
+            r.listing.desc = await readImmobiliareDetail(page, r.listing.url, r.listing.desc);
+            return true;
+          });
+        } finally {
+          await page.close();
         }
       }
       if (active.some((s) => s.name === 'idealista') && !stopRequested(opts)) {
-        const todo = unread('idealista');
-        if (todo.length) {
-          let read = 0, fails = 0;
-          for (const r of todo) {
-            if (stopRequested(opts)) break;
-            const full = await fetchIdealistaDetail(ctx, r.listing.url).catch(() => null);
-            if (!full?.text) {
-              if (++fails >= 3) break;
-              continue;
-            }
-            fails = 0;
-            // La scheda ha il testo completo: sostituisce lo snippet dell'elenco.
-            r.listing.desc = full.text;
-            if (full.advertiser) r.listing.advertiser = full.advertiser;
-            read++;
-          }
-          log(`[idealista] schede degli annunci in lista: ${read}/${todo.length} lette${read < todo.length ? ` (le altre alla prossima: ${stopRequested(opts) ? 'scansione fermata' : 'il portale non risponde'})` : ''}`);
-        }
+        await readAll('idealista', async (r) => {
+          const full = await fetchIdealistaDetail(ctx, r.listing.url);
+          if (!full.text) return false;
+          // La pagina ha il testo completo: sostituisce lo snippet dell'elenco.
+          r.listing.desc = full.text;
+          if (full.advertiser) r.listing.advertiser = full.advertiser;
+          return true;
+        });
       }
       // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
       // Solo per i portali che hanno risposto, altrimenti «non trovato» non vuol dire niente.
@@ -822,7 +830,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           const answered = active.map((s) => s.name).filter((n) => succeededBy.get(n as ChannelId) && (GONE_SOURCES as readonly string[]).includes(n));
           const seen = new Set([...collectedBy.values()].flat().map(dedupKey));
           const now = new Date().toISOString();
-          await markGone(ctx, goneCandidates(opts.store.all(), answered, seen, now), now, log);
+          await markGone(ctx, goneCandidates(opts.store.all(), answered, seen, now), now, log, opts.signal);
         } catch (e) {
           log(`[controllo] annunci tolti: non riuscito (${(e as Error).message})`);
         }
@@ -848,12 +856,52 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
 
 /**
  * L'annuncio come lo legge l'AI: chi pubblica (se lo sa il codice), poi la descrizione delle foto,
- * poi il testo. Tutto in testa perché la descrizione si taglia a 1500 caratteri.
+ * poi il testo, poi il testo delle copie su altri portali. Tutto in testa perché la descrizione si
+ * taglia (`DESC_MAX` in `ai/score.ts`).
  */
-export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null): Listing {
+export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null, copies: Listing[] = []): Listing {
   const mezzi = transit ? `MEZZI: ${transitLabel(transit)} fino al riferimento (orari GTT, calcolato dall'app)` : null;
   const head = [publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
-  return head.length ? { ...l, desc: [...head, l.desc].filter(Boolean).join('\n') } : l;
+  // La stessa casa su un altro portale: il suo testo può dire quello che qui manca (via Piazzi 16:
+  // «transitorio 12 mesi» solo su Idealista). Il testo proprio si accorcia per farci stare la copia.
+  const others = copies.filter((c) => c.desc?.trim()).map((c) => `STESSA CASA SU ${sourceName(c.source).toUpperCase()}: ${c.desc!.trim().slice(0, COPY_MAX)}`);
+  const own = others.length && l.desc ? l.desc.slice(0, OWN_MAX_WITH_COPIES) : l.desc;
+  const lines = [...head, own, ...others].filter(Boolean);
+  return head.length || others.length ? { ...l, desc: lines.join('\n') } : l;
+}
+
+/** Con una copia doppione: quanto testo proprio e quanto della copia (l'AI ne legge `DESC_MAX`). */
+const OWN_MAX_WITH_COPIES = 1600;
+const COPY_MAX = 1000;
+const SOURCE_NAME: Record<string, string> = { subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista' };
+const sourceName = (s: string): string => SOURCE_NAME[s] ?? s;
+const isFbSource = (s: string): boolean => s === 'fb-group' || s === 'fb-marketplace';
+
+/**
+ * Le copie della stessa casa su altri portali, scartate come doppione di `owner` (`alsoIn`).
+ * Le ripubblicazioni Facebook dello stesso autore no: hanno lo stesso testo.
+ */
+export function portalCopiesOf(owner: StoredListing, byUrl: ReadonlyMap<string, StoredListing>): StoredListing[] {
+  return (owner.alsoIn ?? [])
+    .map((u) => byUrl.get(u))
+    .filter((c): c is StoredListing => Boolean(c && c !== owner && !isFbSource(c.listing.source) && c.auto?.rule === 'doppione'));
+}
+
+/** Indirizzo dell'annuncio → record, per trovare le copie dei doppioni. */
+export function recordsByUrl(records: Iterable<StoredListing>): Map<string, StoredListing> {
+  const m = new Map<string, StoredListing>();
+  for (const r of records) m.set(r.listing.url, r);
+  return m;
+}
+
+/** Copia doppione (indirizzo) → la casa in lista che l'ha assorbita. */
+export function copyOwners(records: Iterable<StoredListing>): Map<string, StoredListing> {
+  const m = new Map<string, StoredListing>();
+  for (const r of records) {
+    if (r.status === 'dismissed') continue;
+    for (const u of r.alsoIn ?? []) m.set(u, r);
+  }
+  return m;
 }
 
 /** I minuti a piedi veri, per l'AI: il prompt le dice di usarli e di non stimarli quando mancano. */
@@ -899,7 +947,7 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
     }
     const now = knownContact(r.listing);
     const contactChanged = now != null && r.scoredContact !== now;
-    if (!contactChanged && !walkChanged(r) && !transitChanged(r)) continue;
+    if (!contactChanged && !walkChanged(r) && !transitChanged(r) && !r.textChanged) continue;
     out.push(r);
   }
   // Mai valutati ma in lista: scartati per l'area prima del voto e rimessi dai minuti a piedi o coi
@@ -917,10 +965,12 @@ export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: A
   const targets = rescoreTargets(store.all());
   if (!targets.length || !aiConfigured()) return 0;
   const fresh = targets.filter((r) => !r.ai).length;
-  if (targets.length > fresh) log(`[rivaluto] ${targets.length - fresh} annunci: chi pubblica o i minuti a piedi o coi mezzi sono cambiati dopo il voto`);
+  const texts = targets.filter((r) => r.ai && r.textChanged).length;
+  if (targets.length > fresh) log(`[rivaluto] ${targets.length - fresh} annunci: chi pubblica, i minuti a piedi o coi mezzi o il testo sono cambiati dopo il voto${texts ? ` (testo: ${texts})` : ''}`);
   if (fresh) log(`[rivaluto] ${fresh} annunci in lista ancora senza voto (rimessi dai minuti a piedi o coi mezzi)`);
+  const byUrl = recordsByUrl(store.all());
   try {
-    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit)), log, { resetPenalties: false, signal });
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, r.visionSummary, r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing))), log, { resetPenalties: false, signal });
     let done = 0;
     for (const r of targets) {
       const res = scores.get(r.key);
@@ -931,6 +981,7 @@ export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: A
       r.scoredContact = knownContact(r.listing);
       r.scoredWalkMin = r.walk?.min ?? null;
       r.scoredTransitMin = r.transit?.min ?? null;
+      delete r.textChanged;
       done++;
       log(`[rivaluto] ${r.listing.title.slice(0, 50)}: ${before ?? '-'} → ${res.ai.score}`);
     }

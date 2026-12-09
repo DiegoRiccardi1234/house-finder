@@ -114,17 +114,30 @@ export async function fetchDetail(ctx: BrowserContext, url: string): Promise<{ t
       const name = (document.querySelector('.advertiser-name') as HTMLElement | null)?.innerText ?? null;
       // «Spese condominiali: 70 €/mese», «Cauzione: 2 mesi» (visto il 06/12): l'AI ne fa il campo spese.
       const costs = (document.querySelector('.price-features__container') as HTMLElement | null)?.innerText ?? '';
-      return { desc, feats, professional, name, costs };
+      // Le etichette sotto il prezzo: «Affitto stagionale» su via Piazzi 16 (09/12), dette solo lì.
+      const tags = Array.from(document.querySelectorAll('.detail-info-tags .tag'))
+        .map((t) => (t as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+      return { desc, feats, professional, name, costs, tags };
     });
-    const scheda = detail.feats.length ? `SCHEDA: ${detail.feats.join(' · ')}` : '';
-    const read = Boolean(detail.desc || detail.feats.length); // pagina vera, non un blocco
-    // «COSTI:» anche quando la scheda non le indica: dice che la scheda è stata letta, e non si riapre.
-    const costi = detail.costs.trim() ? `COSTI: ${detail.costs.replace(/\s+/g, ' ').trim()}` : read ? NO_COSTS : '';
-    const out = [detail.desc, scheda, costi].filter(Boolean).join('\n');
-    return { text: out || null, advertiser: idealistaAdvertiser(detail.professional, detail.name) };
+    return { text: idealistaDetailText(detail), advertiser: idealistaAdvertiser(detail.professional, detail.name) };
   } finally {
     await page.close();
   }
+}
+
+/**
+ * Il testo della pagina: etichette del portale in testa (l'AI legge i primi 1500 caratteri), poi
+ * descrizione, scheda e costi. `null` se la pagina non ha niente (un blocco, non un annuncio).
+ */
+export function idealistaDetailText(d: { desc: string; feats: string[]; costs: string; tags?: string[] }): string | null {
+  const etichette = d.tags?.length ? `ETICHETTE DEL PORTALE: ${d.tags.join(' · ')}` : '';
+  const scheda = d.feats.length ? `SCHEDA: ${d.feats.join(' · ')}` : '';
+  const read = Boolean(d.desc || d.feats.length); // pagina vera, non un blocco
+  // «COSTI:» anche quando la scheda non le indica: dice che la scheda è stata letta, e non si riapre.
+  const costi = d.costs.trim() ? `COSTI: ${d.costs.replace(/\s+/g, ' ').trim()}` : read ? NO_COSTS : '';
+  if (!read && !costi) return null;
+  return [etichette, d.desc, scheda, costi].filter(Boolean).join('\n') || null;
 }
 
 /** Lo slug dei locali di Idealista, solo per un numero preciso (1-4, o 5 e più). */
@@ -193,7 +206,10 @@ export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string 
     const targets = listings.filter((l) => matches(l, p) && !opts?.isKnown?.(l));
     for (const l of targets) {
       const full = await fetchDetail(ctx, l.url).catch(() => null);
-      if (full?.text) l.desc = full.text;
+      if (full?.text) {
+        l.desc = full.text;
+        l.detailRead = true;
+      }
       if (full?.advertiser) l.advertiser = full.advertiser;
     }
     return listings;

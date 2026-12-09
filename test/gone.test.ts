@@ -37,3 +37,32 @@ test('goneCandidates: visibili, del portale cercato, non visti ora, non ricontro
   const keys = goneCandidates(list, ['subito'], new Set(['subito:4']), now).map((r) => r.key);
   assert.deepEqual(keys.sort(), ['subito:1', 'subito:2']);
 });
+
+test('goneCandidates: nessun tetto per scansione (1.10.4: Idealista non veniva mai controllata)', () => {
+  const list = Array.from({ length: 150 }, (_, i) => rec(`idealista:${i}`));
+  assert.equal(goneCandidates(list, ['idealista'], new Set(), '2026-12-09T10:00:00.000Z').length, 150);
+});
+
+test('markGone: tre risposte incerte di fila da un portale = lo si lascia stare; gli altri continuano', async () => {
+  const { markGone } = await import('../src/core/gone.js');
+  const visits: string[] = [];
+  const ctx = {
+    newPage: async () => {
+      return {
+        goto: async (u: string) => {
+          visits.push(u);
+          return { status: () => (u.includes('immobiliare') ? 403 : u.endsWith('subito:9') ? 410 : 200) };
+        },
+        evaluate: async () => 'pagina qualsiasi',
+        close: async () => {},
+      };
+    },
+  };
+  const list = [...Array.from({ length: 6 }, (_, i) => rec(`immobiliare:${i}`)), rec('subito:8'), rec('subito:9')];
+  const logs: string[] = [];
+  const gone = await markGone(ctx as never, list, '2026-12-09T10:00:00.000Z', (m) => logs.push(m));
+  assert.equal(gone, 1);
+  assert.equal(visits.filter((v) => v.includes('immobiliare')).length, 3);
+  assert.equal(list[7]!.goneAt, '2026-12-09T10:00:00.000Z');
+  assert.match(logs.at(-1)!, /3 alla prossima: immobiliare non risponde/);
+});

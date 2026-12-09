@@ -96,6 +96,15 @@ const SYSTEM = [
   'Se mancano entrambe, NON stimare minuti o km (non li puoi sapere):',
   'giudica la zona e, se serve, scrivi "distanza da verificare".',
   '',
+  'CONTRATTO ED ETICHETTE: le righe "CONTRATTO:" ed "ETICHETTE DEL PORTALE:" sono dati del portale: usale per tipo_contratto',
+  '(breve, es. "transitorio 12 mesi", "stagionale", "4+4", "3+2 concordato"). La durata del contratto da sola NON alza né abbassa',
+  'lo score: citala nei pros o nei cons solo come informazione. I vincoli sull’inquilino che contiene ("per studenti") vanno in vincoli_inquilino.',
+  'Se testo ed etichetta (o le due copie) dicono contratti diversi, in tipo_contratto metti quello scritto nel testo e cita la differenza nei cons',
+  '("contratto da chiarire: 4+4 o stagionale?").',
+  '',
+  'STESSA CASA ALTROVE: le righe che iniziano con "STESSA CASA SU" sono il testo della stessa casa pubblicata su un altro portale:',
+  'leggile come parte dell’annuncio, per estrarre i campi che qui mancano (contratto, spese, arredo, vincoli) e per il voto.',
+  '',
   'FOTO: se la riga "FOTO" dice "NON È UNA FOTO REALE" (disegno, render, immagine generata), l’annuncio non mostra',
   'la casa vera: non dedurre stato o arredi da quell’immagine, mettilo nei cons ("foto non reali, verificare") e abbassa lo score.',
   '',
@@ -387,6 +396,9 @@ export async function scoreBatch(
   }
 }
 
+/** Caratteri della descrizione passati all'AI per annuncio. */
+export const DESC_MAX = 3000;
+
 function buildPrompt(listings: Listing[]): string {
   const items = listings.map((l) => ({
     id: dedupKey(l),
@@ -395,7 +407,8 @@ function buildPrompt(listings: Listing[]): string {
     m2: l.sizeSqm ?? null,
     locali: l.rooms ?? null,
     zona: l.zone ?? null,
-    descrizione: l.desc ? l.desc.slice(0, 1500) : null,
+    // 3000 dalla 1.10.4: il testo completo di Immobiliare da solo arriva a 1500, più contratto, costi e la copia doppione.
+    descrizione: l.desc ? l.desc.slice(0, DESC_MAX) : null,
     url: l.url,
   }));
   return [

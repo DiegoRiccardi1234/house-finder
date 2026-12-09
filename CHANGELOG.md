@@ -6,6 +6,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.4] - 2026-12-09
+
+### Fixed
+
+- Immobiliare listings were scored on the one-line summary of the results page (about 110
+  characters): the full text and the contract type live only on the listing page, which the app
+  opened just to read the costs. It now reads them too, with the contract first ("CONTRATTO: Affitto,
+  transitorio"), so the AI sees "contract for students" or "12-month transitional" before voting. A
+  listing scored 88 turned out to be reserved for university students.
+- Idealista labels under the price ("Affitto stagionale") are read from the listing page and passed to
+  the AI. The contract type shows as a badge on the card; it does not raise or lower the score by
+  itself, and when the text and the label disagree the text wins and the difference is noted.
+- Listings no longer in the search results are checked on the portal with no per-scan limit: with 20
+  checks per scan, Idealista listings were never checked and removed listings stayed in the list.
+  A portal that keeps answering ambiguously (anti-bot) is left alone after three answers in a row.
+
+### Changed
+
+- When the same home is on two portals, the AI reads the text of the copy marked as duplicate together
+  with the one kept in the list: a contract or a cost written only on the other portal now counts.
+- A listing whose text changes after its score (full page read later, a duplicate copy read) is scored
+  again once. Listings already in the list get their pages read once by the next scan.
+- Facebook posts older than 30 days are dismissed as probably no longer available (reversible; posts
+  without a date, favourites and contacted ones stay).
+
 ## [1.10.3] - 2026-12-07
 
 ### Added

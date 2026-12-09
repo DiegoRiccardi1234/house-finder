@@ -73,6 +73,11 @@ export interface StoredListing {
   addedByUser?: boolean;
   /** Solo per gli aggiunti a mano: la regola che lo scarterebbe, come avviso. */
   warning?: string;
+  /**
+   * Il testo che l'AI legge è cambiato dopo il voto (pagina dell'annuncio letta dopo, testo della
+   * copia doppione su un altro portale): il voto si rifà una volta, poi il segno sparisce. 1.10.4.
+   */
+  textChanged?: boolean;
 }
 
 export interface AutoDecision {
@@ -210,6 +215,8 @@ export class ListingStore {
     if (prev?.cost) rec.cost = prev.cost;
     if (prev?.transit) rec.transit = prev.transit;
     if (prev?.transitNone) rec.transitNone = prev.transitNone;
+    // Un voto dato adesso ha letto il testo di adesso: il segno «testo cambiato» non serve più.
+    if (prev?.textChanged && !patch.ai) rec.textChanged = true;
     if (patch.scoredContact !== undefined) rec.scoredContact = patch.scoredContact;
     else if (prev && 'scoredContact' in prev) rec.scoredContact = prev.scoredContact;
     // I minuti a piedi restano: senza, ogni scansione li ricalcolava (dalla cache, ma per niente).

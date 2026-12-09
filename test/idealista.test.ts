@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mapRaw, mapCards, idealistaAdvertiser, type RawCard } from '../src/sources/idealista.js';
+import { mapRaw, mapCards, idealistaAdvertiser, idealistaDetailText, type RawCard } from '../src/sources/idealista.js';
 
 test('idealista mapRaw: campi base + zona dal titolo', () => {
   const l = mapRaw({
@@ -76,4 +76,11 @@ test('idealista: chi pubblica dal logo della card e dalla pagina dell\'annuncio 
   assert.deepEqual(idealistaAdvertiser('Professionista ImmobiLei .', 'ImmobiLei .'), { company: true, name: 'ImmobiLei' });
   assert.equal(idealistaAdvertiser(null, null), null);
   assert.equal(idealistaAdvertiser('Inserzionista', 'Mario'), null); // etichetta mai vista: non si indovina
+});
+
+test('idealista: etichette della pagina in testa («Affitto stagionale», via Piazzi 16, 09/12)', () => {
+  const t = idealistaDetailText({ desc: 'Bilocale in Crocetta', feats: ['44 m²'], costs: '', tags: ['Affitto stagionale'] });
+  assert.deepEqual(t!.split('\n'), ['ETICHETTE DEL PORTALE: Affitto stagionale', 'Bilocale in Crocetta', 'SCHEDA: 44 m²', 'COSTI: non indicate nella scheda']);
+  assert.equal(idealistaDetailText({ desc: 'x', feats: [], costs: 'Spese 70 €', tags: [] }), 'x\nCOSTI: Spese 70 €');
+  assert.equal(idealistaDetailText({ desc: '', feats: [], costs: '' }), null, 'pagina vuota = blocco, non letta');
 });

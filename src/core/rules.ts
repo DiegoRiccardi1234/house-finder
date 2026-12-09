@@ -7,6 +7,9 @@ import { speseFromDesc, budgetLimits, monthlyCost } from './budget.js';
 import { transitKey, withinCommute } from './transit.js';
 import { pairKey } from './walk.js';
 import { contactOf, isPaidService, paidServiceNames, sameHouseAs, samePortalHouse } from './contact.js';
+import { FB_MAX_POST_AGE_DAYS } from '../config/facebook.js';
+
+const isFbSource = (s: string): boolean => s === 'fb-group' || s === 'fb-marketplace';
 
 /**
  * Le regole del profilo, applicate IN CODICE.
@@ -213,7 +216,7 @@ const tipoLabel = (n: number): string => (n === 1 ? 'monolocale' : n === 2 ? 'bi
  * La prima regola violata, nell'ordine in cui la spiegheresti a voce. `paidNames`: gli inserzionisti
  * che l'archivio ha già visto dichiararsi servizio a pagamento (`paidServiceNames`).
  */
-export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlySet<string>): Violation | null {
+export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlySet<string>, nowMs: number = Date.now()): Violation | null {
   const city = cityOf(rec, p);
   const searches = searchesFor(city, p);
   if (!searches.length) return null;
@@ -224,6 +227,15 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
     const d = new Date(rec.goneAt);
     const when = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
     return { rule: 'rimosso', reason: `tolto dal portale (controllato il ${when})` };
+  }
+
+  // Facebook non si può ricontrollare (solo lettura, serve la sessione): un post più vecchio della
+  // finestra della raccolta è quasi sempre già affittato. Senza data resta. Deciso il 09/12.
+  const posted = isFbSource(rec.listing.source) && rec.listing.postedAt ? Date.parse(rec.listing.postedAt) : NaN;
+  if (Number.isFinite(posted) && nowMs - posted > FB_MAX_POST_AGE_DAYS * 86_400_000) {
+    const d = new Date(posted);
+    const when = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return { rule: 'rimosso', reason: `post Facebook del ${when}, più vecchio di ${FB_MAX_POST_AGE_DAYS} giorni: probabilmente non più disponibile` };
   }
 
   if (isPaidService(rec.listing, paidNames)) {
@@ -399,7 +411,7 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     const managed = !rec.manualAt && (rec.status === 'new' || (rec.status === 'dismissed' && rec.auto != null));
     if (!managed) continue;
 
-    let v = checkRules(rec, p, paid);
+    let v = checkRules(rec, p, paid, Date.parse(nowIso));
     let ask: { reason: string } | null = null;
     // Annunci valutati prima della 1.9.1: motivo scritto ma esito perso dallo schema → conflitto.
     const conflict = rec.fields?.conflitto_inquilino ?? (rec.fields?.motivo_conflitto?.trim() ? 'si' : null);
@@ -475,7 +487,12 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       const gia = ownerVisible ? `è già in lista su ${dove}` : `l'hai già scartata su ${dove}`;
       d.v = { rule: 'doppione', reason: `doppione: la stessa casa ${gia} (stessi prezzo, locali e m², stesso indirizzo)` };
       d.ask = null;
-      if (ownerVisible) owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), r.listing.url])).slice(0, 10);
+      if (ownerVisible && !owner!.alsoIn?.includes(r.listing.url)) {
+        owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), r.listing.url])).slice(0, 10);
+        // Il testo della copia entra nel voto della casa tenuta (`forAi`): se è già letto per intero,
+        // il voto si rifà ora; altrimenti lo segna la lettura della pagina, in una scansione.
+        if (owner!.ai && (r.listing.detailRead || r.listing.source === 'subito')) owner!.textChanged = true;
+      }
     }
   }
 

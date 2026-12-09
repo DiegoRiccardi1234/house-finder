@@ -498,3 +498,37 @@ test('tolto dal portale: scartato col motivo, un preferito resta preferito', () 
   applyRules([fav], profile(), NOW);
   assert.equal(fav.status, 'favorite');
 });
+
+test('post Facebook più vecchio di 30 giorni: scartato come non più disponibile; senza data o recente resta (09/12)', () => {
+  const old = rec({ listing: { source: 'fb-group', id: 'o', url: 'https://fb/o', title: 'Bilocale', price: 600, postedAt: '2026-10-20T10:00:00.000Z' } });
+  const fresh = rec({ listing: { source: 'fb-group', id: 'f', url: 'https://fb/f', title: 'Bilocale', price: 600, postedAt: '2026-11-20T10:00:00.000Z' } });
+  const undated = rec();
+  const portal = rec({ listing: { source: 'subito', id: 's', url: 'https://s/s', title: 'Bilocale', price: 600, postedAt: '2026-09-01T10:00:00.000Z' } });
+  const contacted = rec({ status: 'contacted', manualAt: NOW, listing: { source: 'fb-group', id: 'c', url: 'https://fb/c', title: 'Bilocale', price: 600, postedAt: '2026-10-01T10:00:00.000Z' } });
+  applyRules([old, fresh, undated, portal, contacted], profile(), NOW);
+  assert.equal(old.auto?.rule, 'rimosso');
+  assert.match(old.auto!.reason, /post Facebook del 20\/10, più vecchio di 30 giorni/);
+  assert.deepEqual([fresh.status, undated.status, portal.status, contacted.status], ['new', 'new', 'new', 'contacted']);
+});
+
+test('doppione fra portali: la casa tenuta rifà il voto col testo della copia, una volta (09/12)', () => {
+  const geo = { lat: 45.0561, lng: 7.661, precision: 'street' as const, source: 'geocode' as const };
+  const on = (source: string, id: string, score: number, detailRead?: boolean) => rec({
+    key: `${source}:${id}`, geo,
+    listing: { source, id, url: `https://www.${source}.it/${id}`, title: 'Bilocale', price: 600, ...(detailRead ? { detailRead } : {}) },
+    ai: { score, verdict: '', pros: [], cons: [], worthVisit: true },
+  }, { locali: 2, m2: 44, prezzo: 600, contatto: 'agenzia', indirizzo: 'via Giuseppe Piazzi 16' });
+  const imm = on('immobiliare', '1', 78);
+  const ide = on('idealista', '2', 58, true);
+  applyRules([imm, ide], profile(), NOW);
+  assert.equal(ide.auto?.rule, 'doppione');
+  assert.equal(imm.textChanged, true, 'copia già letta per intero: voto da rifare');
+  delete imm.textChanged;
+  applyRules([imm, ide], profile(), NOW);
+  assert.equal(imm.textChanged, undefined, 'la copia era già nota: niente secondo rivoto');
+  // Copia non ancora letta: il segno lo mette la lettura della pagina, non la regola.
+  const imm2 = on('immobiliare', '3', 78);
+  const ide2 = on('idealista', '4', 58);
+  applyRules([imm2, ide2], profile(), NOW);
+  assert.equal(imm2.textChanged, undefined);
+});
