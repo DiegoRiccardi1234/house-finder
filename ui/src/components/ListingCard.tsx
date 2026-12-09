@@ -74,7 +74,7 @@ function Thumb({ rec }: { rec: StoredListing }) {
   const total = 1 + extra.length;
   if (idx > 0 && extra[idx - 1]) {
     const path = extra[idx - 1]!;
-    const plan = rec.gallery?.planimetrie?.includes(path);
+    const plan = rec.planimetrie?.includes(path) || rec.gallery?.planimetrie?.includes(path);
     return (
       <>
         <img key={path} src={imgSrc(path)} alt={plan ? 'Planimetria' : ''} className={cx('h-full w-full', plan ? 'bg-white object-contain' : 'object-cover')} loading="lazy" referrerPolicy="no-referrer" />
@@ -426,6 +426,7 @@ export function ListingCard({
   refLabel,
   refPoint,
   tenant,
+  onOpened,
 }: {
   rec: StoredListing;
   onStatus: (key: string, status: ListingStatus, reason?: string) => void;
@@ -437,9 +438,13 @@ export function ListingCard({
   /** Nome del punto di riferimento della città ("lavoro"), per dire da dove si misura. */
   refLabel?: string;
   tenant?: Tenant | null;
+  /** Hai aperto l'annuncio sul portale (`true`), o lo rimetti fra le nuove (`false`). */
+  onOpened?: (key: string, opened: boolean) => void;
 }) {
   const l = rec.listing;
   const dimmed = rec.status === 'dismissed';
+  // Clic, clic centrale o «apri in nuova scheda»: tutti contano come aperta.
+  const opened = onOpened ? { onClick: () => onOpened(rec.key, true), onAuxClick: () => onOpened(rec.key, true) } : {};
   const [asking, setAsking] = useState(false);
 
   return (
@@ -449,10 +454,19 @@ export function ListingCard({
     >
       <div className="relative h-40 bg-surface-3">
         <Thumb rec={rec} />
-        <span className="absolute left-2 top-2">
+        <span className="absolute left-2 top-2 flex gap-1.5">
           <Badge mono tone="neutral" className="bg-surface-hi/90 backdrop-blur">
             {CHANNEL_LABEL[rec.channel] ?? rec.channel}
           </Badge>
+          {rec.fresh && (
+            <span
+              title="Non l'hai ancora aperta sul portale"
+              className="rounded-full bg-accent px-2 py-0.5 text-[0.62rem] font-semibold uppercase tracking-[0.08em] text-on-accent shadow"
+              style={{ fontFamily: 'var(--font-mono)' }}
+            >
+              nuova
+            </span>
+          )}
         </span>
         {rec.addedByUser && (
           <span className="absolute bottom-2 left-2">
@@ -474,6 +488,7 @@ export function ListingCard({
             href={safeHref(l.url)}
             target="_blank"
             rel="noreferrer"
+            {...opened}
             className="line-clamp-2 flex-1 text-base leading-snug text-ink hover:text-accent hover:underline"
             style={{ fontFamily: 'var(--font-display)' }}
           >
@@ -590,7 +605,7 @@ export function ListingCard({
           <p className="text-xs text-faint">
             Pubblicato anche:{' '}
             {rec.alsoIn.map((u, i) => (
-              <a key={u} href={safeHref(u)} target="_blank" rel="noreferrer" className="underline hover:text-accent">
+              <a key={u} href={safeHref(u)} target="_blank" rel="noreferrer" {...opened} className="underline hover:text-accent">
                 {i === 0 ? '' : ', '}{alsoInLabel(u, i, rec.alsoIn!)}
               </a>
             ))}
@@ -642,6 +657,11 @@ export function ListingCard({
               </button>
             );
           })}
+          {onOpened && !rec.fresh && rec.status !== 'dismissed' && (
+            <button type="button" onClick={() => onOpened(rec.key, false)} className="ml-auto self-center text-xs text-faint underline-offset-2 hover:text-accent hover:underline">
+              rimetti come nuova
+            </button>
+          )}
         </div>
       </div>
     </Card>

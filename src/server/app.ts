@@ -38,6 +38,7 @@ import { createChatRouter } from './chatRoutes.js';
 import type { ChatService } from '../chat/service.js';
 import { closeRuntimes } from '../ai/runtime.js';
 import { connectionConfig, hasExplicitRoute } from '../ai/connections.js';
+import { OpenedStore } from '../core/opened.js';
 
 type RunPipelineFn = (
   channels: ChannelId[],
@@ -126,6 +127,7 @@ export function createApp(deps: AppDeps): Express {
   app.use(localOnly);
   app.use(express.json());
   const stateDir = deps.stateDir ?? 'state';
+  const opened = OpenedStore.load(stateDir, () => store.all());
   const updateBusy = (): boolean => { const lock = readUpdateLock(stateDir); return Boolean(lock && !lock.stale); };
   const agent = createAgentRouter({ store, stateDir,
     isBusy: () => runManager.isRunning || store.isMutating || updateBusy(),
@@ -348,16 +350,30 @@ export function createApp(deps: AppDeps): Express {
   // --- Listings ---
   app.get('/api/listings', (req, res) => {
     const all = store.all();
-    const list = queryListings(all, req.query as Record<string, unknown>, loadProfile());
+    const openedUrls = opened.openedUrls(all);
+    const list = queryListings(all, req.query as Record<string, unknown>, loadProfile(), openedUrls);
     // Quanti ne ha tolti il profilo: la UI lo dice, così uno scarto automatico non è invisibile.
     res.setHeader('X-Auto-Dismissed', String(all.filter((r) => r.status === 'dismissed' && r.auto).length));
     // Quanti in tutto: "archivio vuoto" e "filtri troppo stretti" sono due messaggi diversi.
     res.setHeader('X-Total-Listings', String(all.length));
     // Quanti resterebbero con «Solo privati», con gli altri filtri di adesso: il tasto lo dice prima del clic.
-    const priv = req.query.soloPrivati === '1' ? list.length : queryListings(all, { ...(req.query as Record<string, unknown>), soloPrivati: '1' }, loadProfile()).length;
+    const priv = req.query.soloPrivati === '1' ? list.length : queryListings(all, { ...(req.query as Record<string, unknown>), soloPrivati: '1' }, loadProfile(), openedUrls).length;
     res.setHeader('X-Private-Count', String(priv));
+    // Le nuove (mai aperte) con i filtri di adesso, per il tasto «Solo nuove» e il titolo della scheda.
+    res.setHeader('X-New-Count', String(list.filter((r) => r.fresh).length));
     res.json(list);
   });
+
+  // Hai aperto l'annuncio sul portale (o lo rimetti fra le nuove). Non si blocca durante la scansione:
+  // sta in un file a parte, l'archivio non si tocca (vedi `core/opened.ts`).
+  app.post('/api/listings/:key/opened', wrap(async (req, res) => {
+    if (requireJson(req, res)) return;
+    const rec = store.get(req.params.key);
+    if (!rec) return res.status(404).json({ error: 'non trovato' });
+    if (typeof req.body?.opened !== 'boolean') return res.status(400).json({ error: 'opened deve essere true o false' });
+    const urls = await opened.set(rec, store.all(), req.body.opened);
+    res.json({ ok: true, urls });
+  }));
 
   /**
    * Aggregati per il tab Profilo. Esiste come endpoint perché l'alternativa è far scaricare

@@ -97,7 +97,7 @@ export function PersonalStats({
                   <dt>
                     <Kicker>
                       {k === 'new'
-                        ? 'nuovi'
+                        ? 'da decidere'
                         : k === 'favorite'
                           ? 'preferiti'
                           : k === 'contacted'

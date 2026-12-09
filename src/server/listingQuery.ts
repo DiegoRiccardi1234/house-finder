@@ -3,6 +3,7 @@ import type { Profile } from '../config/profile.js';
 import { cityOf } from '../core/rules.js';
 import { haversineKm, insidePolygon } from '../core/geo.js';
 import { DETOUR, WALK_M_PER_MIN, pairKey, walkable } from '../core/walk.js';
+import { isFresh } from '../core/opened.js';
 
 /**
  * I filtri della pagina Annunci, sul modello di Immobiliare: prezzo, superficie, locali, bagni,
@@ -24,6 +25,8 @@ export interface ListingView extends StoredListing {
   walkMin?: number | null;
   /** `true` = stima (linea d'aria × 1,3): percorso non ancora calcolato o posizione solo di quartiere. */
   walkEstimated?: boolean;
+  /** Mai aperta sul portale (`core/opened.ts`): la scheda la segna «nuova». */
+  fresh?: boolean;
 }
 
 const str = (q: Query, k: string): string => (typeof q[k] === 'string' ? (q[k] as string) : '');
@@ -92,13 +95,14 @@ function inArea(r: StoredListing, profile: Profile): boolean | null | 'n/a' {
 }
 
 /** Filtra e ordina i record per la GET /api/listings. */
-export function queryListings(all: StoredListing[], q: Query, profile: Profile): ListingView[] {
+export function queryListings(all: StoredListing[], q: Query, profile: Profile, opened?: Set<string>): ListingView[] {
   const channel = str(q, 'channel');
   const status = str(q, 'status');
   const city = str(q, 'city').toLowerCase();
   const text = str(q, 'q').toLowerCase();
   const arredato = str(q, 'arredato');
   const soloPrivati = q.soloPrivati === '1';
+  const soloNuove = q.soloNuove === '1';
   // Affitto o vendita: con le due insieme i prezzi (€/mese e € totali) non stanno nello stesso elenco.
   const contratto = str(q, 'contratto');
   const minScore = num(q, 'minScore') ?? 0;
@@ -122,7 +126,7 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
 
   const views: ListingView[] = all.map((r) => {
     const w = walkOf(r, profile);
-    return { ...r, distanceKm: distanceOf(r, profile), walkMin: w?.min ?? null, walkEstimated: w?.estimated ?? false };
+    return { ...r, distanceKm: distanceOf(r, profile), walkMin: w?.min ?? null, walkEstimated: w?.estimated ?? false, fresh: opened ? isFresh(r, opened) : false };
   });
 
   const out = views.filter((r) => {
@@ -138,6 +142,7 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
     if (minScore > 0 && (r.ai == null || r.ai.score < minScore)) return false;
     if (arredato && r.fields?.arredato !== arredato) return false;
     if (soloPrivati && (r.fields?.contatto === 'agenzia' || r.fields?.contatto === 'servizio')) return false;
+    if (soloNuove && !r.fresh) return false;
     if (contratto === 'vendita' && r.listing.contratto !== 'vendita') return false;
     if (contratto === 'affitto' && r.listing.contratto === 'vendita') return false;
     if (city) {
@@ -191,5 +196,7 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile):
   // A piedi, non in linea d'aria: un fiume o la ferrovia allungano. Pari minuti: chi ha il percorso vero, poi il voto.
   const byDistance = (a: ListingView, b: ListingView) =>
     (a.walkMin ?? Infinity) - (b.walkMin ?? Infinity) || Number(a.walkEstimated) - Number(b.walkEstimated) || byScore(a, b);
-  return out.sort(sort === 'recent' ? byRecent : sort === 'price' ? byPrice : sort === 'distance' ? byDistance : byScore);
+  const order = sort === 'recent' ? byRecent : sort === 'price' ? byPrice : sort === 'distance' ? byDistance : byScore;
+  // Le nuove (mai aperte) prima, ognuna nel suo ordine: si vede subito cosa c'è di nuovo (Diego, 09/12).
+  return out.sort((a, b) => Number(!!b.fresh) - Number(!!a.fresh) || order(a, b));
 }

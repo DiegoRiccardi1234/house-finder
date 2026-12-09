@@ -28,6 +28,7 @@ export const DEFAULT_FILTERS: ListingFilters = {
   q: '',
   arredato: '',
   soloPrivati: false,
+  soloNuove: false,
   contratto: '',
   priceMin: '',
   priceMax: '',
@@ -80,7 +81,11 @@ export function Dashboard({
   onArchiveChanged: () => void;
   onAddListing: (url: string) => Promise<string | null>;
 }) {
-  const { items, autoDismissed, total, privateCount, loading, error, actionError, refresh, setStatus, setNote } = useListings(filters, refreshToken, onArchiveChanged);
+  const { items, autoDismissed, total, privateCount, newCount, loading, error, actionError, refresh, setStatus, setNote, setOpened } = useListings(filters, refreshToken, onArchiveChanged);
+  // Le nuove nel titolo della scheda del browser: si vede anche con l'app in un'altra scheda.
+  useEffect(() => {
+    document.title = newCount ? `(${newCount}) House Finder` : 'House Finder';
+  }, [newCount]);
   // Dopo uno scarto col motivo: il criterio da proporre (vedi `CriterionPrompt`).
   const [suggestion, setSuggestion] = useState<CriterionSuggestion | null>(null);
   const [searches, setSearches] = useState<SearchProfile[]>([]);
@@ -136,6 +141,7 @@ export function Dashboard({
             count={items.length}
             hidden={autoDismissed}
             privateCount={privateCount}
+            newCount={newCount}
             searches={searches}
             channels={channels}
             cities={cities}
@@ -231,6 +237,7 @@ export function Dashboard({
                 refLabel={refOf(rec.city)?.label}
                 refPoint={refOf(rec.city) ?? undefined}
                 tenant={profile?.tenant}
+                onOpened={setOpened}
               />
             ))}
           </div>

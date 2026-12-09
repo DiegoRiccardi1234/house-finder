@@ -118,6 +118,10 @@ export interface StoredListing {
   /** Il conto al mese col budget tutto compreso. */
   cost?: MonthlyCost | null;
   purchase?: PurchaseInfo | null;
+  /** Mai aperta sul portale: la scheda la segna «nuova» (calcolato dal server in lettura). */
+  fresh?: boolean;
+  /** Fra `photos`, le copie delle planimetrie. */
+  planimetrie?: string[];
   /** Il primo prezzo visto, se poi è cambiato. */
   firstPrice?: number;
   /** Coi mezzi fino al riferimento (orari GTT, Transitous). */
@@ -501,6 +505,8 @@ export interface ListingFilters {
   q: string;
   arredato: string; // '' | 'sì' | 'no'
   soloPrivati: boolean;
+  /** Solo le case mai aperte sul portale. */
+  soloNuove: boolean;
   /** '' tutte · 'affitto' · 'vendita': si sceglie solo se le ricerche hanno tutti e due. */
   contratto: '' | 'affitto' | 'vendita';
   priceMin: string;

@@ -90,6 +90,7 @@ export function FilterBar({
   count,
   hidden,
   privateCount = null,
+  newCount = null,
   searches,
   channels,
   cities,
@@ -103,6 +104,8 @@ export function FilterBar({
   hidden: number;
   /** Quanti annunci di privati con i filtri di adesso (`null` = non si sa). */
   privateCount?: number | null;
+  /** Quante mai aperte sul portale, coi filtri di adesso. */
+  newCount?: number | null;
   /** Le città vengono dai profili di ricerca configurati, non da una lista fissa. */
   searches: SearchProfile[];
   channels: ChannelMeta[];
@@ -150,7 +153,7 @@ export function FilterBar({
             <Select {...p} value={filters.status} onChange={(e) => set('status', e.target.value)}>
               <option value="active">Da vedere</option>
               <option value="ask">Da chiedere</option>
-              <option value="new">Nuovi</option>
+              <option value="new">Da decidere</option>
               <option value="favorite">Preferiti</option>
               <option value="contacted">Contattati</option>
               <option value="dismissed">Scartati</option>
@@ -182,6 +185,9 @@ export function FilterBar({
             ))}
           </div>
         )}
+        <Toggle on={filters.soloNuove} onClick={() => set('soloNuove', !filters.soloNuove)}>
+          Solo nuove{newCount != null && !filters.soloNuove ? ` (${newCount})` : ''}
+        </Toggle>
         <Toggle on={filters.soloPrivati} onClick={() => set('soloPrivati', !filters.soloPrivati)}>
           Solo privati{privateCount != null && !filters.soloPrivati ? ` (${privateCount})` : ''}
         </Toggle>

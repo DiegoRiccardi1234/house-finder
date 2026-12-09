@@ -1134,6 +1134,8 @@ export async function reviewGalleries(store: ListingStore, profile: Profile, log
         // La scheda le mostra tutte: prima la copertina, poi le foto e le planimetrie in locale.
         const copies = [...photos, ...plans].map((u) => local.get(u)).filter((p): p is string => !!p);
         r.photos = [...new Set([...r.photos.slice(0, 1), ...copies])];
+        // Le altre foto le ricopia `copyGalleries`, subito dopo.
+        delete r.photosSig;
         seen.push(r);
       }
     } catch (e) {
@@ -1163,6 +1165,52 @@ export async function reviewGalleries(store: ListingStore, profile: Profile, log
     log(`[foto] voto non rifatto: ${(e as Error).message}`);
     return 0;
   }
+}
+
+/**
+ * Tutte le foto e le planimetrie del portale, copiate in locale per le case in lista: si sfogliano
+ * sulla scheda senza aprire l'annuncio (Diego, 09/12). Niente AI, solo download (Subito blocca
+ * l'hotlink). Le case scartate tornano alla sola copertina: le altre copie le pota `pruneThumbs`.
+ * Ritorna quante case ha cambiato.
+ */
+export async function copyGalleries(store: ListingStore, log: LogFn, signal?: AbortSignal): Promise<number> {
+  let changed = 0;
+  for (const r of store.all()) {
+    if (r.status === 'dismissed' && (r.photos.length > 1 || r.photosSig)) {
+      r.photos = r.photos.slice(0, 1);
+      delete r.photosSig;
+      delete r.planimetrie;
+      changed++;
+    }
+  }
+  const todo = store.all().filter((r) => {
+    if (r.status === 'dismissed') return false;
+    const urls = [...(r.listing.photoUrls ?? []), ...(r.listing.floorplanUrls ?? [])];
+    return urls.length > 0 && r.photosSig !== gallerySig(r.listing.photoUrls ?? [], r.listing.floorplanUrls ?? []);
+  });
+  if (todo.length) log(`[foto] copio tutte le foto di ${todo.length} case in lista, per sfogliarle sulla scheda…`);
+  let done = 0, files = 0;
+  for (const r of todo) {
+    if (signal?.aborted) break;
+    const photos = r.listing.photoUrls ?? [];
+    const plans = r.listing.floorplanUrls ?? [];
+    const local = await cacheThumbs([...photos, ...plans]);
+    const copies = photos.map((u) => local.get(u)).filter((p): p is string => !!p);
+    const planCopies = plans.map((u) => local.get(u)).filter((p): p is string => !!p);
+    if (copies.length || planCopies.length) {
+      // La copertina resta la prima se nessuna foto si è copiata; altrimenti la prima foto, più grande.
+      r.photos = [...new Set([...(copies.length ? [] : r.photos.slice(0, 1)), ...copies, ...planCopies])];
+      if (planCopies.length) r.planimetrie = planCopies;
+      else delete r.planimetrie;
+      files += copies.length + planCopies.length;
+    }
+    // Firmata anche se qualcuna non si è copiata: si riprova solo se il portale cambia le foto.
+    r.photosSig = gallerySig(photos, plans);
+    changed++;
+    done++;
+    if (done % 10 === 0 || done === todo.length) log(`[foto] ${done}/${todo.length} case · ${files} foto copiate`);
+  }
+  return changed;
 }
 
 /** Quanto è precisa una posizione: serve a non sostituirne una buona con una peggiore. */
@@ -1448,6 +1496,12 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
       if (r.dismissed || r.restored) log(`[foto] dopo il voto nuovo: ${r.dismissed} scartati · ${r.restored} rimessi fra i nuovi`);
       await save('foto', [], checkpoint);
     }
+  }
+
+  // Tutte le foto delle case in lista, da sfogliare sulla scheda (senza AI).
+  if (!saveFailed && !stopRequested(opts)) {
+    const checkpoint = opts.store.checkpoint();
+    if (await copyGalleries(opts.store, log, opts.signal)) await save('foto in scheda', [], checkpoint);
   }
 
   // Le miniature degli annunci potati resterebbero su disco per sempre. Best-effort: una pulizia

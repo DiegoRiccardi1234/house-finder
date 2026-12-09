@@ -82,6 +82,10 @@ export interface StoredListing {
   purchase?: PurchaseInfo | null;
   /** Il primo prezzo visto, se poi è cambiato: per i ribassi (soprattutto di chi vende). */
   firstPrice?: number;
+  /** Le foto del portale copiate tutte per la scheda (`copyGalleries`): firma di quelle copiate. */
+  photosSig?: string;
+  /** Fra `photos`, le copie locali delle planimetrie (la scheda le mostra intere, su bianco). */
+  planimetrie?: string[];
   /** Coi mezzi fino al riferimento (`core/transit.ts`), solo con posizione precisa. */
   transit?: TransitInfo | null;
   /** La coppia (`transitKey`) per cui Transitous ha risposto «nessun percorso»: non si richiede. */
@@ -265,6 +269,8 @@ export class ListingStore {
     if (prev?.transit) rec.transit = prev.transit;
     if (prev?.transitNone) rec.transitNone = prev.transitNone;
     if (prev?.gallery) rec.gallery = prev.gallery;
+    if (prev?.photosSig) rec.photosSig = prev.photosSig;
+    if (prev?.planimetrie?.length) rec.planimetrie = prev.planimetrie;
     // Un voto dato adesso ha letto il testo di adesso: il segno «testo cambiato» non serve più.
     if (prev?.textChanged && !patch.ai) rec.textChanged = true;
     if (prev?.criteriaChanged && !patch.ai) rec.criteriaChanged = true;

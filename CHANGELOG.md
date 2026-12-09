@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.1] - 2026-12-09
+
+### Added
+- "New" label on every house you have not opened yet on the portal. It goes away the first time you
+  open the listing from the card (also with middle click), on every copy of the same house on other
+  portals, and also while a scan is running. "Rimetti come nuova" puts it back.
+- New houses come first in the list, in the order you chose. "Solo nuove" shows only them, with the
+  count, and the browser tab title says how many there are.
+- All the portal photos and floor plans of the houses in the list are copied locally during the
+  scan, so the card can browse them without opening the listing. No AI involved; dismissed houses go
+  back to the cover photo only, and the copies are cleaned up.
+
+### Changed
+- On the first start, houses already in the list are all "new", except those marked as contacted.
+- The status filter "Nuovi" is now "Da decidere", so it is not confused with the new label.
+
 ## [1.13.0] - 2026-12-09
 
 ### Added

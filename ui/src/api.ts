@@ -69,6 +69,7 @@ function buildQuery(f: ListingFilters): string {
   if (f.q) p.set('q', f.q);
   if (f.arredato) p.set('arredato', f.arredato);
   if (f.soloPrivati) p.set('soloPrivati', '1');
+  if (f.soloNuove) p.set('soloNuove', '1');
   if (f.contratto) p.set('contratto', f.contratto);
   const num = (k: string, v: string) => { if (v.trim() && Number.isFinite(Number(v))) p.set(k, v.trim()); };
   num('priceMin', f.priceMin);
@@ -107,6 +108,7 @@ export const api = {
       autoDismissed: Number(r.headers.get('X-Auto-Dismissed') ?? 0),
       total: Number(r.headers.get('X-Total-Listings') ?? items.length),
       privateCount: r.headers.has('X-Private-Count') ? Number(r.headers.get('X-Private-Count')) : null,
+      newCount: r.headers.has('X-New-Count') ? Number(r.headers.get('X-New-Count')) : null,
     };
   },
 
@@ -148,6 +150,15 @@ export const api = {
     fetch('/api/ai/primary', { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(body) }).then((r) =>
       json<{ ok: boolean }>(r),
     ),
+
+  /** Aperta sul portale (`opened: true`) o rimessa fra le nuove. Vale anche per le copie. */
+  setOpened: (key: string, opened: boolean) =>
+    fetch(`/api/listings/${encodeURIComponent(key)}/opened`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ opened }),
+      keepalive: true,
+    }).then((r) => json<{ ok: boolean; urls: string[] }>(r)),
 
   setStatus: (key: string, status: ListingStatus, reason?: string) =>
     fetch(`/api/listings/${encodeURIComponent(key)}/status`, {

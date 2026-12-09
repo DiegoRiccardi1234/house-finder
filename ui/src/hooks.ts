@@ -255,6 +255,7 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
   const [autoDismissed, setAutoDismissed] = useState(0);
   const [total, setTotal] = useState(0);
   const [privateCount, setPrivateCount] = useState<number | null>(null);
+  const [newCount, setNewCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -274,12 +275,13 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     setError(null);
     api
       .listingsWithHidden(effective, ac.signal)
-      .then(({ items: rows, autoDismissed: hidden, total: all, privateCount: priv }) => {
+      .then(({ items: rows, autoDismissed: hidden, total: all, privateCount: priv, newCount: fresh }) => {
         if (ac.signal.aborted) return;
         setItems(rows);
         setAutoDismissed(hidden);
         setTotal(all);
         setPrivateCount(priv);
+        setNewCount(fresh);
       })
       .catch((e: Error) => {
         if (ac.signal.aborted || e.name === 'AbortError') return;
@@ -299,7 +301,7 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     try {
       const { suggestion, ...updated } = await api.setStatus(key, status, reason);
       // La PATCH restituisce il record salvato: distanza e minuti sono calcolati solo in lettura, si conservano.
-      setItems((prev) => prev.map((r) => (r.key === key ? { ...updated, distanceKm: r.distanceKm, walkMin: r.walkMin, walkEstimated: r.walkEstimated } : r)));
+      setItems((prev) => prev.map((r) => (r.key === key ? { ...updated, distanceKm: r.distanceKm, walkMin: r.walkMin, walkEstimated: r.walkEstimated, fresh: status === 'dismissed' ? false : r.fresh } : r)));
       onChanged?.();
       return suggestion ?? null;
     } catch (e) {
@@ -319,7 +321,25 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     }
   }, []);
 
-  return { items, autoDismissed, total, privateCount, loading, error, actionError, refresh, setStatus, setNote };
+  /**
+   * Aperta sul portale: il segno «nuova» sparisce subito, anche sulle copie della stessa casa.
+   * Funziona anche durante la scansione (il server lo tiene fuori dall'archivio).
+   */
+  const setOpened = useCallback(async (key: string, opened: boolean): Promise<void> => {
+    const rec = items.find((r) => r.key === key);
+    if (!rec || !!rec.fresh === !opened) return;
+    const group = new Set([rec.listing.url, ...(rec.alsoIn ?? [])]);
+    const touch = (r: StoredListing) => group.has(r.listing.url) || (r.alsoIn ?? []).includes(rec.listing.url);
+    setItems((prev) => prev.map((r) => (touch(r) ? { ...r, fresh: !opened && r.status !== 'dismissed' } : r)));
+    setNewCount((n) => (n == null ? n : Math.max(0, n + (opened ? -1 : 1) * items.filter((r) => touch(r) && r.status !== 'dismissed').length)));
+    try {
+      await api.setOpened(key, opened);
+    } catch (e) {
+      setActionError((e as Error).message);
+    }
+  }, [items]);
+
+  return { items, autoDismissed, total, privateCount, newCount, loading, error, actionError, refresh, setStatus, setNote, setOpened };
 }
 
 /**
