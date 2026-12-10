@@ -130,3 +130,11 @@ test('speseFromDesc: righe vere delle schede Idealista e Immobiliare (07/12), e 
   assert.equal(speseMensili(speseFromDesc(imm)!), 228);
   assert.equal(speseFromDesc('x\nCOSTI: non indicate nella scheda'), null);
 });
+
+test('spostamenti: con un\'area disegnata, fino a 10 min oltre le soglie è un contro leggero (10/12)', () => {
+  const commute = { aPiediMax: 30, mezziMax: 30, cambiMax: 1, arrivo: '09:00' };
+  const conArea = renderCriteria(normalizeProfile({ ...profile(), commute, zones: [{ city: 'torino', keep: [], avoid: [], area: { polygon: [[45.02, 7.63], [45.06, 7.63], [45.06, 7.68]] } }] }));
+  assert.match(conArea, /coi mezzi fino a 30 min/);
+  assert.match(conArea, /dentro l'area disegnata \(riga AREA «dentro»\): fino a 10 min oltre le soglie è un contro leggero/);
+  assert.doesNotMatch(renderCriteria(normalizeProfile({ ...profile(), commute })), /riga AREA/, 'senza area la riga non serve');
+});

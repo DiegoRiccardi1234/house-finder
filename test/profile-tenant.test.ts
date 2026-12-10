@@ -228,3 +228,34 @@ test('1.13: ricerca da comprare, mutuo e requisiti di chi compra si salvano; la 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('PUT /api/config/profile: ridisegnare solo l\'area segna la lista da rivotare (riga AREA, 10/12)', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hf-area-'));
+  await mkdir(join(dir, 'local'), { recursive: true });
+  const prev = process.env.DATA_DIR;
+  process.env.DATA_DIR = dir;
+  invalidateProfile();
+  try {
+    const store = await ListingStore.load(join(dir, 'listings.json'));
+    const ai = { score: 70, verdict: 'v', pros: [], cons: [], worthVisit: true };
+    const bi = store.upsert({ source: 'subito', id: '2', url: 'u2', title: 'Bilocale', price: 600, rooms: 2 }, '2026-12-10T10:00:00.000Z', { ai });
+    const app = createApp({ store, stateDir: dir });
+    const body = (polygon: [number, number][]) => ({
+      searches: [{ city: 'torino', label: 'Torino · bilocale', maxPrice: 700, minRooms: 2, maxRooms: 2, tipo: 'bilocale' }],
+      zones: [{ city: 'torino', keep: [], avoid: [], area: { polygon } }],
+      musts: [], notes: '',
+    });
+    assert.equal((await request(app).put('/api/config/profile').send(body(AREA))).status, 200);
+    delete store.get(bi.key)!.criteriaChanged;
+    // Stesso profilo: niente da rivotare.
+    await request(app).put('/api/config/profile').send(body(AREA));
+    assert.equal(store.get(bi.key)?.criteriaChanged, undefined);
+    // Solo il disegno cambia: il testo dei criteri è uguale, ma la lista si rivota.
+    await request(app).put('/api/config/profile').send(body(AREA.map(([lat, lng]) => [lat + 0.01, lng] as [number, number])));
+    assert.equal(store.get(bi.key)?.criteriaChanged, true);
+  } finally {
+    if (prev === undefined) delete process.env.DATA_DIR; else process.env.DATA_DIR = prev;
+    invalidateProfile();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -225,6 +225,24 @@ export function reachable(rec: StoredListing, p: Profile, city: string | null): 
   return savesOutsideArea(p.commute, walk, transit);
 }
 
+/**
+ * La riga AREA per l'AI (`forAi`): l'AI non vede la mappa, e senza questa riga giudicava la zona
+ * solo dalla lista TIENI. Il 10/12 le case di Cenisia, dentro l'area appena allargata da Diego,
+ * prendevano 14-38 con «zona non in TIENI». Solo con la via precisa: un quartiere intero non dice
+ * se la casa sta dentro. `null` = niente da dire (area non disegnata o posizione ignota).
+ */
+export function areaNote(rec: StoredListing, p: Profile): string | null {
+  const city = cityOf(rec, p);
+  const area = zonesFor(city, p)?.area?.polygon;
+  if (!area || area.length < 3 || !preciseEnough(rec.geo)) return null;
+  const km = insidePolygon(rec.geo, area) ? 0 : kmOutsidePolygon(rec.geo, area);
+  if (km <= STREET_MARGIN_KM) return "AREA: dentro l'area disegnata dall'utente sulla mappa (zona voluta)";
+  const dist = km.toFixed(1).replace('.', ',');
+  if (reachable(rec, p, city)) return `AREA: fuori dall'area disegnata di ${dist} km, ma vicina a piedi o coi mezzi`;
+  if (km <= AREA_NEAR_KM) return `AREA: fuori dall'area disegnata di ${dist} km: il calo di ${AREA_NEAR_PENALTY} lo applica già l'app, non abbassare tu il voto per l'area`;
+  return `AREA: fuori dall'area disegnata di ${dist} km`;
+}
+
 /** L'affitto al mese: il prezzo del portale se è vero, altrimenti quello letto dall'AI. */
 export const rentOf = (rec: StoredListing): number | null => {
   const own = listedPrice(rec.listing);

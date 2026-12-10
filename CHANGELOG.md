@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-10
+
+### Changed
+- The AI now knows whether a house is inside the area you drew on the map. A house inside the area
+  counts as a wanted zone even if its neighbourhood is not in your "keep" list: on 10/12 the houses
+  in Cenisia, just added to the area, were scored 14-38 with "zone not in the list".
+- Inside the drawn area, up to 10 minutes over your commute limits is a light minus for a good
+  house, not a heavy cut. Beyond that the AI still penalizes.
+- When your criteria change (or you redraw the area), houses the app had dismissed only for a low
+  score, seen in the last 30 days, are scored again once, and come back if the new score reaches
+  your minimum. Before, only the houses still in the list were scored again. Houses you dismissed
+  yourself are never touched.
+- Facebook groups are read faster: once a day each group is read in full, the other scans stop
+  scrolling as soon as a pass brings only posts already in the archive (or reposts of them), like
+  the portals already did. On 10/12 a group took 45-60 s every scan; now 15-20 s after the first.
+
 ## [1.14.0] - 2026-12-10
 
 ### Added

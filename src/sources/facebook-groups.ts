@@ -89,6 +89,24 @@ async function extractPosts(page: Page): Promise<RawPost[]> {
 /** Prime parole di un testo, per riconoscere lo stesso post letto dal DOM e dai dati. */
 const textKey = (t: string) => stripFbChrome(t).replace(/^[^\n]* · post\n/, '').replace(/\s+/g, ' ').trim().slice(0, 40).toLowerCase();
 
+/**
+ * Lettura di un gruppo fino ai post già visti (1.15.0). Il feed è in ordine cronologico: quando una
+ * passata di scroll porta solo post che l'archivio ha già (o nessuna offerta entro i 30 giorni),
+ * quelli dopo sono più vecchi e già letti. Prima ogni gruppo si scorreva sempre `maxScroll` volte,
+ * ~50 s a gruppo anche a 2 ore dalla scansione precedente (10/12: Facebook era metà dei 18 minuti).
+ */
+export interface FbGroupPaging {
+  /** L'offerta è già in archivio (anche come ripubblicazione unita a un altro annuncio). */
+  isKnown: (l: Listing) => boolean;
+  /** Il gruppo va letto tutto, senza fermarsi: mai letto a fondo o non nelle ultime 24 ore (`fbGroupDeep`). */
+  deep: (g: FbGroup) => boolean;
+  /** Fine lettura del gruppo: quante passate di scroll e perché si è fermata. */
+  onRead?: (g: FbGroup, r: { passes: number; stop: 'known' | 'end' }) => void;
+}
+
+/** Letture minime prima di potersi fermare: il caricamento della pagina più una passata di scroll. */
+export const FB_MIN_PASSES = 1;
+
 /** Apre ogni gruppo (ordine cronologico), scrolla, estrae i post come Listing normalizzati. */
 export async function scrapeGroups(
   ctx: BrowserContext,
@@ -98,6 +116,8 @@ export async function scrapeGroups(
   signal?: AbortSignal,
   /** Fra le ricerche c'è una casa da comprare: i post «vendo appartamento» restano. */
   wantsSale = false,
+  /** Fermarsi ai post già in archivio, come i portali (vedi `FbGroupPaging`). */
+  paging?: FbGroupPaging,
 ): Promise<Listing[]> {
   const out: Listing[] = [];
   for (const g of groups) {
@@ -170,74 +190,102 @@ export async function scrapeGroups(
         }
         return revision;
       };
+      // Tutte le offerte lette finora dal gruppo (dati della pagina + DOM). Si rifà dopo ogni
+      // passata per sapere se ha portato qualcosa di nuovo, e alla fine per il risultato.
+      const build = () => {
+        // I post dai dati, solo del gruppo aperto (FB mescola post suggeriti di altri gruppi).
+        const pageSlug = g.url.match(/\/groups\/([^/?#]+)/)?.[1] ?? null;
+        const group = mainFbGroup([...stories.values()], pageSlug);
+        const fromData = [...stories.values()].filter((s) => s.group === group && s.text.trim());
+        const dataIds = new Set(fromData.map((s) => s.id));
+        const dataTexts = new Set(fromData.map((s) => textKey(s.text)));
+        // `parentAt`: per un commento, la data del suo post. Serve solo al filtro dei giorni: i
+        // commenti dei post vecchi («Ma siete seri?» sotto un bilocale di settembre) non passano.
+        const posts: (RawPost & { postedAt: string | null; parentAt?: string | null })[] = [];
+        const dataDate = new Map(fromData.map((s) => [s.id, s.time ? new Date(s.time * 1000).toISOString() : null]));
+        for (const s of fromData) {
+          const dom = raw.get(s.id);
+          posts.push({
+            href: `https://www.facebook.com/groups/${pageSlug ?? s.group}/posts/${s.id}/`,
+            text: s.author ? `${s.author} · post\n${s.text}` : s.text,
+            img: s.img ?? dom?.img ?? null,
+            postedAt: s.time ? new Date(s.time * 1000).toISOString() : parseFbDate(dom?.date),
+          });
+        }
+        // Dal DOM: i commenti, e i post che i dati non avevano (non dovrebbe capitare, ma non si perdono).
+        let noId = 0;
+        for (const [k, p] of raw) {
+          if (dataIds.has(k)) continue;
+          const id = fbItemId(p.href);
+          if (!id && dataTexts.has(textKey(p.text))) continue; // è un post già preso dai dati
+          if (!id) noId++;
+          const parent = id?.includes('_c') ? id.split('_c')[0]! : null;
+          posts.push({ ...p, postedAt: parseFbDate(p.date), parentAt: parent ? dataDate.get(parent) ?? null : null });
+        }
+        const seen = new Set<string>();
+        const found: Listing[] = [];
+        let old = 0;
+        let dated = 0;
+        const cutoff = Date.now() - FB_MAX_POST_AGE_DAYS * 86_400_000;
+        for (const p of posts) {
+          const id = fbItemId(p.href);
+          if (!id || seen.has(id)) continue;
+          const clean = stripFbChrome(p.text);
+          if (!looksLikeListing(clean, wantsSale)) continue; // scarta commenti/chrome/non-offerte, tiene le offerte (anche nei commenti)
+          const postedAt = p.postedAt;
+          if (postedAt) dated++;
+          // Più vecchio del limite: la casa di solito è già presa, e l'AI costerebbe per niente.
+          const age = postedAt ?? p.parentAt ?? null;
+          if (age && Date.parse(age) < cutoff) {
+            old++;
+            continue;
+          }
+          seen.add(id);
+          found.push({
+            source: 'fb-group',
+            id,
+            url: p.href!,
+            // Un post porta l'autore sulla prima riga («Nome · post»): il titolo viene dal testo.
+            title: smartTitle(clean.replace(/^[^\n]* · post\n/, ''), { skipAuthor: true }) || `Post — ${g.name}`,
+            price: isShortTerm(clean) ? null : parsePrice(clean),
+            zone: null,
+            desc: `[${g.name} · ${g.city}] ${cleanText(clean)}`,
+            thumb: p.img,
+            ...(postedAt ? { postedAt } : {}),
+            ...(wantsSale && isSaleOffer(clean) ? { contratto: 'vendita' as const } : {}),
+          });
+        }
+        return { found, stats: { fromData: fromData.length, offers: seen.size, noId, dated, old } };
+      };
+      const size = () => stories.size + raw.size;
+      const deep = !paging || paging.deep(g);
+      const before = new Set<string>();
+      let passes = 0;
+      let stop: 'known' | 'end' = 'end';
       await settleFacebookContent(page, collect);
+      await Promise.allSettled([...pending]);
+      for (const l of build().found) before.add(l.id);
       for (let i = 0; i < maxScroll; i++) {
+        const grown = size();
         await autoScroll(page);
         await settleFacebookContent(page, collect);
+        await Promise.allSettled([...pending]);
+        passes++;
+        const fresh = build().found.filter((l) => !before.has(l.id));
+        for (const l of fresh) before.add(l.id);
+        // Ci si ferma solo se la passata ha caricato post (una pagina lenta non conta) e fra questi
+        // nessuna offerta nuova entro i 30 giorni: il resto del feed è più vecchio.
+        if (!deep && passes >= FB_MIN_PASSES && size() > grown && fresh.every((l) => paging!.isKnown(l))) {
+          stop = 'known';
+          break;
+        }
       }
       await Promise.allSettled(pending);
-      // I post dai dati, solo del gruppo aperto (FB mescola post suggeriti di altri gruppi).
-      const pageSlug = g.url.match(/\/groups\/([^/?#]+)/)?.[1] ?? null;
-      const group = mainFbGroup([...stories.values()], pageSlug);
-      const fromData = [...stories.values()].filter((s) => s.group === group && s.text.trim());
-      const dataIds = new Set(fromData.map((s) => s.id));
-      const dataTexts = new Set(fromData.map((s) => textKey(s.text)));
-      // `parentAt`: per un commento, la data del suo post. Serve solo al filtro dei giorni: i
-      // commenti dei post vecchi («Ma siete seri?» sotto un bilocale di settembre) non passano.
-      const posts: (RawPost & { postedAt: string | null; parentAt?: string | null })[] = [];
-      const dataDate = new Map(fromData.map((s) => [s.id, s.time ? new Date(s.time * 1000).toISOString() : null]));
-      for (const s of fromData) {
-        const dom = raw.get(s.id);
-        posts.push({
-          href: `https://www.facebook.com/groups/${pageSlug ?? s.group}/posts/${s.id}/`,
-          text: s.author ? `${s.author} · post\n${s.text}` : s.text,
-          img: s.img ?? dom?.img ?? null,
-          postedAt: s.time ? new Date(s.time * 1000).toISOString() : parseFbDate(dom?.date),
-        });
-      }
-      // Dal DOM: i commenti, e i post che i dati non avevano (non dovrebbe capitare, ma non si perdono).
-      let noId = 0;
-      for (const [k, p] of raw) {
-        if (dataIds.has(k)) continue;
-        const id = fbItemId(p.href);
-        if (!id && dataTexts.has(textKey(p.text))) continue; // è un post già preso dai dati
-        if (!id) noId++;
-        const parent = id?.includes('_c') ? id.split('_c')[0]! : null;
-        posts.push({ ...p, postedAt: parseFbDate(p.date), parentAt: parent ? dataDate.get(parent) ?? null : null });
-      }
-      const seen = new Set<string>();
-      let old = 0;
-      let dated = 0;
-      const cutoff = Date.now() - FB_MAX_POST_AGE_DAYS * 86_400_000;
-      for (const p of posts) {
-        const id = fbItemId(p.href);
-        if (!id || seen.has(id)) continue;
-        const clean = stripFbChrome(p.text);
-        if (!looksLikeListing(clean, wantsSale)) continue; // scarta commenti/chrome/non-offerte, tiene le offerte (anche nei commenti)
-        const postedAt = p.postedAt;
-        if (postedAt) dated++;
-        // Più vecchio del limite: la casa di solito è già presa, e l'AI costerebbe per niente.
-        const age = postedAt ?? p.parentAt ?? null;
-        if (age && Date.parse(age) < cutoff) {
-          old++;
-          continue;
-        }
-        seen.add(id);
-        out.push({
-          source: 'fb-group',
-          id,
-          url: p.href!,
-          // Un post porta l'autore sulla prima riga («Nome · post»): il titolo viene dal testo.
-          title: smartTitle(clean.replace(/^[^\n]* · post\n/, ''), { skipAuthor: true }) || `Post — ${g.name}`,
-          price: isShortTerm(clean) ? null : parsePrice(clean),
-          zone: null,
-          desc: `[${g.name} · ${g.city}] ${cleanText(clean)}`,
-          thumb: p.img,
-          ...(postedAt ? { postedAt } : {}),
-          ...(wantsSale && isSaleOffer(clean) ? { contratto: 'vendita' as const } : {}),
-        });
-      }
-      console.log(`[fb-group] ${g.name}: ${raw.size} elementi · ${fromData.length} post dai dati · ${seen.size} offerte con id · ${noId} senza id · ${dated} con data · ${old} oltre ${FB_MAX_POST_AGE_DAYS} giorni`);
+      const { found, stats } = build();
+      out.push(...found);
+      paging?.onRead?.(g, { passes, stop });
+      const { fromData: nData, offers, noId, dated, old } = stats;
+      console.log(`[fb-group] ${g.name}: ${raw.size} elementi · ${nData} post dai dati · ${offers} offerte con id · ${noId} senza id · ${dated} con data · ${old} oltre ${FB_MAX_POST_AGE_DAYS} giorni`);
     } catch (e) {
       if (isBrowserClosed(e)) throw new BrowserClosedError();
       console.error(`[fb-group] ${g.name} ERRORE:`, (e as Error).message);

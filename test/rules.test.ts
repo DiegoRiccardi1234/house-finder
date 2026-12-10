@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyRules, checkRules, fbAuthorOf, isRoomOffer } from '../src/core/rules.js';
+import { applyRules, areaNote, checkRules, fbAuthorOf, isRoomOffer } from '../src/core/rules.js';
 import { ListingStore, type StoredListing } from '../src/core/store.js';
 import type { ListingFields } from '../src/core/types.js';
 import type { Profile } from '../src/config/profile.js';
@@ -616,4 +616,15 @@ test('requisiti: arredato obbligatorio e niente seminterrati; dato mancante rest
   applyRules(list as never, p, '2026-12-09T10:00:00Z');
   assert.deepEqual((list[0] as { daChiedere?: string[] }).daChiedere, ['arredamento']);
   assert.equal((list[1] as { daChiedere?: string[] }).daChiedere, undefined);
+});
+
+test('areaNote: dentro, fuori di poco col calo, fuori lontano; niente con quartiere o senza area (10/12)', () => {
+  const at = (lat: number, precision: 'address' | 'zone' = 'address') => rec({ geo: { lat, lng: 7.65, precision, source: 'geocode' } });
+  assert.match(areaNote(at(45.04), profile())!, /^AREA: dentro l'area disegnata/);
+  assert.match(areaNote(at(45.062), profile())!, /^AREA: dentro/, 'entro 300 m vale dentro');
+  assert.match(areaNote(at(45.064), profile())!, /fuori dall'area disegnata di 0,4 km: il calo di 10 lo applica già l'app/);
+  assert.equal(areaNote(at(45.07), profile()), "AREA: fuori dall'area disegnata di 1,1 km");
+  assert.equal(areaNote(at(45.04, 'zone'), profile()), null);
+  assert.equal(areaNote(rec({}), profile()), null);
+  assert.equal(areaNote(at(45.04), profile({ zones: [{ city: 'torino', keep: [], avoid: [] }] })), null);
 });

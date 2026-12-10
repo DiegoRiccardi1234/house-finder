@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { writeFileAtomic } from '../core/atomic.js';
 import { configReadPath, localConfigPath } from './paths.js';
+import { AREA_COMMUTE_GRACE_MIN } from '../core/geo.js';
 
 /**
  * Cosa cerchi, in una forma che un modulo può leggere e una schermata può modificare.
@@ -587,6 +588,11 @@ export function renderCriteria(p: Profile): string {
       '- Se una delle due soglie è rispettata la casa è VICINA: non mettere la distanza a piedi né un cambio ammesso nei contro e non abbassare il voto per la distanza.',
       '  Queste soglie valgono più di quanto dicono le note sulla distanza a piedi.',
     );
+    // Dentro l'area disegnata qualche minuto in più si accetta (Diego, 10/12: «30 minuti totali, se
+    // la casa è buona ci sta»): un contro leggero, non un voto stroncato.
+    if (p.zones.some((z) => (z.area?.polygon.length ?? 0) >= 3)) {
+      out.push(`- Casa dentro l'area disegnata (riga AREA «dentro»): fino a ${AREA_COMMUTE_GRACE_MIN} min oltre le soglie è un contro leggero (pochi punti) se la casa è buona; oltre, penalizza.`);
+    }
     if (c.lineePreferite?.length) {
       out.push(`- LINEE PREFERITE: ${c.lineePreferite.join(', ')}. Se la riga MEZZI usa una di queste senza cambi è un pro (scrivilo); un viaggio con cambio vale meno di uno diretto.`);
     }

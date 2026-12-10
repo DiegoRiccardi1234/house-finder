@@ -71,6 +71,12 @@ export const STREET_MARGIN_KM = 0.3;
 export const AREA_NEAR_KM = 0.5;
 export const AREA_NEAR_PENALTY = 10;
 
+/**
+ * Dentro l'area disegnata, minuti oltre le soglie di spostamento che l'AI tratta come un contro
+ * leggero se la casa è buona (Diego, 10/12: «10 a piedi e 15/20 di mezzo, 30 minuti totali ci sta»).
+ */
+export const AREA_COMMUTE_GRACE_MIN = 10;
+
 /** Abbastanza preciso per decidere "dentro o fuori"? Un quartiere intero no. */
 export function preciseEnough(g: GeoPoint | null | undefined): g is GeoPoint {
   return Boolean(g && (g.precision === 'address' || g.precision === 'street'));

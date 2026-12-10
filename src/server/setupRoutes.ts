@@ -315,10 +315,14 @@ export function createSetupRouter(
     };
 
     // I criteri che l'AI legge prima e dopo: se cambiano, la lista si rivota (`markCriteriaChanged`).
-    const criteriaBefore = renderCriteria(loadProfile());
+    // Anche l'area disegnata: l'AI la legge nella riga AREA (`areaNote`), non nel testo dei criteri,
+    // e prima ridisegnarla non rivotava niente (10/12, Cenisia).
+    const before = loadProfile();
+    const criteriaBefore = renderCriteria(before);
+    const areasOf = (p: typeof before) => JSON.stringify(p.zones.map((z) => [z.city, z.area?.polygon ?? null]));
     await saveProfile(profile);
     invalidateProfile();
-    const criteriaChanged = renderCriteria(profile) !== criteriaBefore;
+    const criteriaChanged = renderCriteria(profile) !== criteriaBefore || areasOf(profile) !== areasOf(before);
     // Le regole dipendono dal profilo: un tetto più alto o un'area più larga rimette in lista
     // quello che prima era fuori, senza aspettare la prossima scansione.
     // `null` = scansione in corso: le regole le applica lei alla fine, e la UI non deve dire

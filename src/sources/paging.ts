@@ -129,6 +129,21 @@ export function pagingPlan(marks: DepthMarks, key: string): { deep: boolean; max
   return { deep, maxPages: deep ? FIRST_SCAN_MAX_PAGES : DEFAULT_MAX_PAGES, stopOnKnown: !deep };
 }
 
+/**
+ * Gruppi Facebook (1.15.0): a fondo se non letti a fondo nelle ultime 24 ore, poi ci si ferma ai
+ * post già visti. Una volta al giorno si rilegge tutto perché le offerte nei commenti arrivano
+ * anche sotto post vecchi, in fondo al feed (10/12: «monolocale in corso Trapani» sotto un post
+ * del giorno prima), e lo stop non ci arriva.
+ */
+export const FB_DEEP_EVERY_MS = 24 * 3_600_000;
+
+export const fbGroupDepthKey = (url: string): string => `fb-group:${url.replace(/\/?$/, '/')}`;
+
+export function fbGroupDeep(marks: DepthMarks, url: string, nowMs = Date.now()): boolean {
+  const at = Date.parse(marks[fbGroupDepthKey(url)] ?? '');
+  return !Number.isFinite(at) || nowMs - at >= FB_DEEP_EVERY_MS;
+}
+
 /** Lettura a fondo riuscita: finiti i risultati o tetto raggiunto, senza errori. */
 export const readToDepth = (r: PageReport): boolean => r.stop === 'end' || r.stop === 'cap' || r.stop === 'agency';
 

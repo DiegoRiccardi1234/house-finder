@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { depthKey, describePages, loadDepthMarks, pagingPlan, paginate, readToDepth, saveDepthMarks, type PageReport } from '../src/sources/paging.js';
+import { depthKey, describePages, fbGroupDeep, fbGroupDepthKey, loadDepthMarks, pagingPlan, paginate, readToDepth, saveDepthMarks, type PageReport } from '../src/sources/paging.js';
 import { BlockedError } from '../src/sources/page-utils.js';
 import { idealista, roomsSlug } from '../src/sources/idealista.js';
 import { subito } from '../src/sources/subito.js';
@@ -115,4 +115,14 @@ test('paginate: con stopWhen si ferma dopo la pagina con la prima agenzia, e val
   assert.equal(report?.stop, 'agency');
   assert.equal(readToDepth(report!), true);
   assert.match(describePages(report!), /poi solo agenzie/);
+});
+
+test('gruppi Facebook: lettura completa se mai fatta o più vecchia di 24 ore, poi stop ai già visti (1.15.0)', () => {
+  const url = 'https://www.facebook.com/groups/1';
+  const now = Date.parse('2026-12-10T21:00:00Z');
+  assert.equal(fbGroupDepthKey(url), 'fb-group:https://www.facebook.com/groups/1/');
+  assert.equal(fbGroupDeep({}, url, now), true);
+  assert.equal(fbGroupDeep({ [fbGroupDepthKey(url)]: '2026-12-10T08:00:00Z' }, url, now), false);
+  assert.equal(fbGroupDeep({ [fbGroupDepthKey(url)]: '2026-12-09T20:00:00Z' }, url, now), true);
+  assert.equal(fbGroupDeep({ [fbGroupDepthKey(url)]: 'rotto' }, url, now), true);
 });

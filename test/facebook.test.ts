@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import type { BrowserContext } from 'playwright';
 import { scrapeGroups } from '../src/sources/facebook-groups.js';
@@ -391,4 +391,74 @@ test('Facebook: i post vengono dai dati della pagina; DOM solo per commenti e ri
   assert.equal(p.price, 600);
   assert.equal(p.thumb, 'https://scontent.example/21.jpg');
   assert.equal(p.postedAt, new Date((now - 86_400) * 1000).toISOString());
+});
+
+/**
+ * Gruppo finto su più passate: l'HTML porta i primi post, ogni scroll (`waitForFunction`) fa
+ * arrivare il blocco GraphQL dopo. L'orologio è finto: `settleFacebookContent` aspetta 5 s veri.
+ */
+function feedPage(t: TestContext, batches: string[][]) {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const now = Math.floor(Date.now() / 1000);
+  const story = (id: string) => fbStory(id, '1', `Affittasi bilocale arredato ${500 + Number(id)} euro al mese, zona Santa Rita`, now - 3600);
+  const body = (ids: string[]) => JSON.stringify({ data: { node: { group_feed: { edges: ids.map((id) => ({ node: story(id) })) } } } });
+  let onResponse: ((r: unknown) => void) | null = null;
+  let scrolls = 0;
+  const page = {
+    on: (_: string, cb: (r: unknown) => void) => { onResponse = cb; },
+    content: async () => `<script type="application/json">${JSON.stringify({ x: batches[0]!.map(story) })}</script>`,
+    goto: async () => {},
+    waitForTimeout: async (ms: number) => t.mock.timers.tick(ms),
+    waitForSelector: async () => {},
+    waitForFunction: async () => {
+      scrolls++;
+      const ids = batches[scrolls] ?? [];
+      if (ids.length) onResponse?.({ url: () => 'https://www.facebook.com/api/graphql/', text: async () => body(ids) });
+    },
+    getByRole: () => ({ first: () => ({ isVisible: async () => false }) }),
+    evaluate: async () => [],
+    isClosed: () => false,
+    close: async () => {},
+  } as unknown as Page;
+  return { ctx: { newPage: async () => page } as unknown as BrowserContext, scrolls: () => scrolls };
+}
+
+const G1 = [{ name: 'G', city: 'torino', url: 'https://www.facebook.com/groups/1/' }];
+
+test('Facebook: gruppo già letto a fondo, ci si ferma alla prima passata di soli post già visti (1.15.0)', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { ctx, scrolls } = feedPage(t, [['1', '2'], ['3', '4'], ['5'], ['6']]);
+  const known = new Set(['3', '4', '5', '6']);
+  const reads: { passes: number; stop: string }[] = [];
+  const out = await scrapeGroups(ctx, G1, 6, undefined, undefined, false, {
+    isKnown: (l) => known.has(l.id), deep: () => false, onRead: (_, r) => reads.push(r),
+  });
+  assert.deepEqual(out.map((l) => l.id).sort(), ['1', '2', '3', '4']);
+  assert.deepEqual(reads, [{ passes: 1, stop: 'known' }]);
+  assert.equal(scrolls(), 1);
+});
+
+test('Facebook: un\'offerta nuova nella passata fa continuare; una passata vuota non ferma (1.15.0)', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { ctx } = feedPage(t, [['1'], [], ['3', '4'], ['5'], ['6']]);
+  const known = new Set(['4', '5', '6']);
+  const reads: { passes: number; stop: string }[] = [];
+  const out = await scrapeGroups(ctx, G1, 6, undefined, undefined, false, {
+    isKnown: (l) => known.has(l.id), deep: () => false, onRead: (_, r) => reads.push(r),
+  });
+  // Passata 1 vuota (pagina lenta): si va avanti. Passata 2: il 3 è nuovo. Passata 3: solo il 5, noto.
+  assert.deepEqual(reads, [{ passes: 3, stop: 'known' }]);
+  assert.deepEqual(out.map((l) => l.id).sort(), ['1', '3', '4', '5']);
+});
+
+test('Facebook: gruppo mai letto a fondo, tutte le passate anche se i post sono noti (1.15.0)', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const { ctx, scrolls } = feedPage(t, [['1'], ['2'], ['3'], ['4']]);
+  const reads: { passes: number; stop: string }[] = [];
+  const out = await scrapeGroups(ctx, G1, 3, undefined, undefined, false, {
+    isKnown: () => true, deep: () => true, onRead: (_, r) => reads.push(r),
+  });
+  assert.deepEqual(reads, [{ passes: 3, stop: 'end' }]);
+  assert.equal(scrolls(), 3);
+  assert.equal(out.length, 4);
 });

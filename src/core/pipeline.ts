@@ -1,9 +1,10 @@
 import type { GeoPoint, Listing } from './types.js';
 import { dedupKey, groupCityOf, textSignature } from './state.js';
-import { applyRules, checkRules, cityOf } from './rules.js';
+import { applyRules, areaNote, checkRules, cityOf } from './rules.js';
 import { budgetLimits } from './budget.js';
 import { bboxOf, geocodeAddress, streetFromText } from './geocode.js';
 import { FOTO_EXTRA, loadProfile, type Commute, type Profile } from '../config/profile.js';
+import { FB_MAX_POST_AGE_DAYS } from '../config/facebook.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { matches, isResidential } from './match.js';
 import { ListingStore, type StoredListing } from './store.js';
@@ -232,11 +233,16 @@ export async function ingest(
 
     // Stadio 2 (reasoning): la descrizione foto entra nel `desc` così il voto ne tiene conto.
     const byUrl = recordsByUrl(store.all());
+    const profileForAi = preProfile ?? loadProfile();
     const enriched = scoreTargets.map((l) => {
-      const v = visions.get(dedupKey(l));
-      const prev = store.get(dedupKey(l));
+      const key = dedupKey(l);
+      const v = visions.get(key);
+      const prev = store.get(key);
+      // Dentro o fuori dall'area: con la posizione di adesso (anche quella appena trovata dal titolo).
+      const rec = provisionalRecord(l, key, channel, prev, hints.cityByKey?.get(key));
+      const area = areaNote({ ...rec, geo: preGeo.get(key) ?? rec.geo, walk: prev?.walk, transit: prev?.transit, fields: prev?.fields ?? null }, profileForAi);
       // FOTO prima del testo: la descrizione si taglia (`DESC_MAX`), e in coda andava persa.
-      return forAi(l, v, prev?.walk, prev?.transit, prev ? portalCopiesOf(prev, byUrl).map((c) => c.listing) : []);
+      return forAi(l, v, prev?.walk, prev?.transit, prev ? portalCopiesOf(prev, byUrl).map((c) => c.listing) : [], area);
     });
     try {
       log(`[${channel}] valuto ${enriched.length} annunci con l'AI…`);
@@ -866,11 +872,12 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
  * poi il testo, poi il testo delle copie su altri portali. Tutto in testa perché la descrizione si
  * taglia (`DESC_MAX` in `ai/score.ts`).
  */
-export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null, copies: Listing[] = []): Listing {
+export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null, transit?: TransitInfo | null, copies: Listing[] = [], area?: string | null): Listing {
   const mezzi = transit ? `MEZZI: ${transitLabel(transit)}${transit.preferita ? ' (linea preferita, diretta)' : ''} fino al riferimento (orari del trasporto pubblico, calcolato dall'app)` : null;
   // Prima riga per chi compra: la griglia del voto e i campi da estrarre cambiano (`score.ts`).
   const sale = l.contratto === 'vendita' ? 'RICERCA: ACQUISTO (prezzo = prezzo della casa)' : null;
-  const head = [sale, publisherNote(l), walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
+  // AREA (dentro o fuori dal disegno, `areaNote`) prima dei minuti: la zona si giudica con quella.
+  const head = [sale, publisherNote(l), area ?? null, walkNote(walk), mezzi, vision ? `FOTO: ${vision}` : null].filter(Boolean);
   // La stessa casa su un altro portale: il suo testo può dire quello che qui manca (via Piazzi 16:
   // «transitorio 12 mesi» solo su Idealista). Il testo proprio si accorcia per farci stare la copia.
   // La copia prende tutto lo spazio che resta (09/12: con 1000 caratteri fissi, «transitorio 12 mesi» di
@@ -1026,7 +1033,8 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
   const out: StoredListing[] = [];
   const unscored: StoredListing[] = [];
   for (const r of records) {
-    if (r.status === 'dismissed') continue;
+    // Fra gli scartati solo quelli per voto segnati coi criteri nuovi (`markCriteriaChanged`).
+    if (r.status === 'dismissed' && !(r.criteriaChanged && revotable(r))) continue;
     if (!r.ai) {
       unscored.push(r);
       continue;
@@ -1050,20 +1058,36 @@ export function rescoreTargets(records: Iterable<StoredListing>, limit = RESCORE
  * I criteri che l'AI legge sono cambiati (profilo salvato): gli annunci in lista già votati si
  * rivotano una volta alla scansione dopo. Il 09/12 Diego ha aggiunto «monolocale solo se diviso» e
  * i 79 monolocali in lista tenevano il voto dato coi criteri vecchi. Ritorna quanti ne ha segnati.
+ *
+ * Dalla 1.15.0 anche gli scartati in automatico per il voto (`revotable`): con criteri più larghi
+ * devono poter tornare. Il 10/12 Diego ha allargato area e minuti coi mezzi, e le 34 case di
+ * Cenisia scartate col voto vecchio non sarebbero mai state rivotate.
  */
-export function markCriteriaChanged(records: Iterable<StoredListing>): number {
+export function markCriteriaChanged(records: Iterable<StoredListing>, nowMs = Date.now()): number {
   let n = 0;
   for (const r of records) {
-    if (r.status === 'dismissed' || !r.ai) continue;
+    if (!r.ai) continue;
+    if (r.status === 'dismissed' && !revotable(r, nowMs)) continue;
     r.criteriaChanged = true;
     n++;
   }
   return n;
 }
 
+/**
+ * Scartata dall'app solo per il voto (non a mano, non per altre regole) e ancora vista sul portale
+ * negli ultimi `FB_MAX_POST_AGE_DAYS` giorni: con criteri nuovi vale la pena rivotarla.
+ */
+export function revotable(r: StoredListing, nowMs = Date.now()): boolean {
+  if (r.status !== 'dismissed' || r.auto?.rule !== 'voto' || r.manualAt || !r.ai) return false;
+  const seen = Date.parse(r.lastSeen);
+  return Number.isFinite(seen) && nowMs - seen <= FB_MAX_POST_AGE_DAYS * 86_400_000;
+}
+
 /** Rifà il voto di `rescoreTargets`. Ritorna quanti ne ha rifatti. Non lancia. */
 export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: AbortSignal): Promise<number> {
   const targets = rescoreTargets(store.all());
+  const profile = loadProfile();
   if (!targets.length || !aiConfigured()) return 0;
   const fresh = targets.filter((r) => !r.ai).length;
   const texts = targets.filter((r) => r.ai && r.textChanged).length;
@@ -1073,7 +1097,7 @@ export async function rescoreChanged(store: ListingStore, log: LogFn, signal?: A
   if (fresh) log(`[rivaluto] ${fresh} annunci in lista ancora senza voto (rimessi dai minuti a piedi o coi mezzi)`);
   const byUrl = recordsByUrl(store.all());
   try {
-    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, photoNote(r), r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing))), log, { resetPenalties: false, signal });
+    const scores = await scoreBatch(targets.map((r) => forAi(r.listing, photoNote(r), r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing), areaNote(r, profile))), log, { resetPenalties: false, signal });
     let done = 0;
     for (const r of targets) {
       const res = scores.get(r.key);
@@ -1148,7 +1172,7 @@ export async function reviewGalleries(store: ListingStore, profile: Profile, log
   if (!seen.length) return 0;
   const byUrl = recordsByUrl(store.all());
   try {
-    const scores = await scoreBatch(seen.map((r) => forAi(r.listing, photoNote(r), r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing))), log, { resetPenalties: false, signal });
+    const scores = await scoreBatch(seen.map((r) => forAi(r.listing, photoNote(r), r.walk, r.transit, portalCopiesOf(r, byUrl).map((c) => c.listing), areaNote(r, profile))), log, { resetPenalties: false, signal });
     let n = 0;
     for (const r of seen) {
       const res = scores.get(r.key);
@@ -1296,8 +1320,31 @@ export async function runFacebook(opts: RunOptions): Promise<RunResult> {
     // Gruppi e Marketplace isolati: uno che fallisce non fa saltare l'altro. Il browser chiuso
     // invece ferma tutto: quello che è già stato letto si tiene, il resto non si può leggere.
     let closed = false;
+    // Come i portali (1.10.0): un gruppo non letto a fondo nelle ultime 24 ore si scorre tutto
+    // (`fbGroupDeep`), le altre volte ci si ferma ai post già in archivio. I post ripubblicati in altri gruppi non hanno una chiave loro: si uniscono
+    // all'annuncio con lo stesso testo (`mergeRepostedFb`), e contano come già visti. Non basta
+    // `alsoIn`: tiene 10 indirizzi, e il 10/12 due stanze ripubblicate ogni giorno ne erano fuori.
+    const { loadDepthMarks, saveDepthMarks, fbGroupDeep, fbGroupDepthKey } = await import('../sources/paging.js');
+    const depth = await loadDepthMarks();
+    let depthChanged = false;
+    const archived = opts.store.all().filter((r) => r.listing.source.startsWith('fb-'));
+    const merged = new Set(archived.flatMap((r) => r.alsoIn ?? []));
+    const signatures = new Set(archived.map((r) => textSignature(r.listing)).filter(Boolean));
+    const fbPaging = {
+      isKnown: (l: Listing) => !opts.store.isNew(l) || merged.has(l.url) || signatures.has(textSignature(l)),
+      deep: (g: { url: string }) => fbGroupDeep(depth, g.url),
+      onRead: (g: { name: string; url: string }, r: { passes: number; stop: 'known' | 'end' }) => {
+        const deep = fbGroupDeep(depth, g.url);
+        if (deep && r.stop === 'end') {
+          depth[fbGroupDepthKey(g.url)] = new Date().toISOString();
+          depthChanged = true;
+        }
+        log(`[fb-group] ${g.name}: ${r.passes} passate di scroll (${r.stop === 'known' ? 'poi già visti' : deep ? 'lettura completa del giorno' : 'fino in fondo'})`);
+      },
+    };
     try {
-      collected.push(...(await scrapeGroups(ctx, groups, FB_MAX_SCROLL, onError, opts.signal, loadProfile().searches.some((s) => s.contratto === 'vendita'))));
+      collected.push(...(await scrapeGroups(ctx, groups, FB_MAX_SCROLL, onError, opts.signal, loadProfile().searches.some((s) => s.contratto === 'vendita'), fbPaging)));
+      if (depthChanged) await saveDepthMarks(depth);
     } catch (e) {
       closed = isBrowserClosed(e);
       onError(closed ? (e as Error).message : `gruppi falliti: ${(e as Error).message}`);

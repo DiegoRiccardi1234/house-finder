@@ -126,9 +126,34 @@ test('forAi: testo proprio corto, la copia prende tutto lo spazio che resta (via
   assert.ok(desc.length <= 3000);
 });
 
-test('criteri cambiati: gli annunci in lista già votati si rivotano una volta, gli scartati no (09/12)', () => {
+test('criteri cambiati: gli annunci in lista già votati si rivotano una volta, gli scartati non per voto no (09/12)', () => {
   const list = [rec('a'), rec('b'), rec('scartato', { status: 'dismissed' }), rec('senzavoto', { ai: null })];
   assert.equal(markCriteriaChanged(list), 2);
   assert.deepEqual(list.filter((r) => r.criteriaChanged).map((r) => r.key), ['a', 'b']);
   assert.deepEqual(rescoreTargets(list).map((r) => r.key), ['a', 'b', 'senzavoto']);
+});
+
+test('criteri cambiati: anche gli scartati per voto, recenti e non a mano, si rivotano (1.15.0, Cenisia 10/12)', () => {
+  const NOW = Date.parse('2026-12-10T20:00:00Z');
+  const recent = '2026-12-10T19:00:00Z';
+  const voto = (key: string, over: Partial<StoredListing> = {}) =>
+    rec(key, { status: 'dismissed', auto: { rule: 'voto', reason: 'voto 22', at: recent }, lastSeen: recent, ...over });
+  const list = [
+    rec('inlista', { lastSeen: recent }),
+    voto('cenisia'),
+    voto('amano', { manualAt: recent }),
+    voto('vecchio', { lastSeen: '2026-10-01T10:00:00Z' }),
+    rec('area', { status: 'dismissed', auto: { rule: 'area', reason: 'fuori', at: recent }, lastSeen: recent }),
+  ];
+  assert.equal(markCriteriaChanged(list, NOW), 2);
+  assert.deepEqual(list.filter((r) => r.criteriaChanged).map((r) => r.key).sort(), ['cenisia', 'inlista']);
+  assert.deepEqual(rescoreTargets(list).map((r) => r.key).sort(), ['cenisia', 'inlista']);
+});
+
+test('forAi: la riga AREA dopo chi pubblica e prima dei minuti', () => {
+  const l = forAi({ source: 'immobiliare', id: '1', url: 'u', title: 't', price: 600, desc: 'testo' }, null, { min: 48, m: 3800, pair: 'p' }, null, [], "AREA: dentro l'area disegnata dall'utente sulla mappa (zona voluta)");
+  const lines = l.desc!.split('\n');
+  assert.match(lines[0]!, /^AREA: dentro/);
+  assert.match(lines[1]!, /^A PIEDI: 48 min/);
+  assert.equal(lines[2], 'testo');
 });
