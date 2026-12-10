@@ -2,7 +2,7 @@ import type { AutoDecision, StoredListing } from './store.js';
 import type { CityZones, Profile, SearchRow } from '../config/profile.js';
 import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
-import { insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
+import { AREA_NEAR_KM, AREA_NEAR_PENALTY, insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
 import { speseFromDesc, budgetLimits, monthlyCost, speseMensili } from './budget.js';
 import { nearbyOf, purchaseInfo, type Comparable } from './purchase.js';
 import { haversineKm } from './geo.js';
@@ -330,7 +330,8 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
     if (preciseEnough(rec.geo) && !insidePolygon(rec.geo, area)) {
       const km = kmOutsidePolygon(rec.geo, area);
       // Fuori dal disegno ma vicino davvero (a piedi o coi mezzi, 06/12): resta, con l'avviso sulla scheda.
-      if (km > STREET_MARGIN_KM && !reachable(rec, p, city)) {
+      // Fuori di poco (entro AREA_NEAR_KM, 10/12): resta col voto abbassato, vedi `applyRules`.
+      if (km > AREA_NEAR_KM && !reachable(rec, p, city)) {
         return { rule: 'area', reason: `fuori dall'area disegnata sulla mappa, a ${km.toFixed(1).replace('.', ',')} km dal bordo` };
       }
     }
@@ -349,7 +350,8 @@ export function checkRules(rec: StoredListing, p: Profile, paidNames?: ReadonlyS
   if (score != null && score < minimo) {
     const why = rec.ai?.verdict?.trim().replace(/[.\s]+$/, '') || "per l'AI non è una casa in affitto adatta";
     // Sotto LOW_SCORE non è nemmeno una casa adatta; fra LOW_SCORE e il minimo scelto è il tuo filtro.
-    const soglia = score >= LOW_SCORE ? `, sotto il tuo minimo di ${minimo}` : '';
+    const calo = rec.ai?.penalty ? ` (${rec.ai.rawScore} −${rec.ai.penalty.points}: ${rec.ai.penalty.reason})` : '';
+    const soglia = `${calo}${score >= LOW_SCORE ? `, sotto il tuo minimo di ${minimo}` : ''}`;
     return { rule: 'voto', reason: `voto ${score}${soglia}: ${why.charAt(0).toLowerCase()}${why.slice(1)}` };
   }
 
@@ -438,6 +440,22 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     const km = area && area.length >= 3 && rec.geo && preciseEnough(rec.geo) && !insidePolygon(rec.geo, area) ? kmOutsidePolygon(rec.geo, area) : 0;
     if (km > STREET_MARGIN_KM) rec.outsideKm = Math.round(km * 10) / 10;
     else delete rec.outsideKm;
+    // Fuori di poco e non vicina coi mezzi o a piedi: in lista col voto abbassato (Diego, 10/12).
+    // Il voto dell'AI resta in `rawScore`, così il calo non si somma a ogni giro e si toglie se
+    // ridisegni l'area. Prima della regola del voto minimo: sotto il minimo va scartata.
+    const near = km > STREET_MARGIN_KM && km <= AREA_NEAR_KM && !reachable(rec, p, cityOf(rec, p));
+    if (rec.ai) {
+      const raw = rec.ai.rawScore ?? rec.ai.score;
+      if (near) {
+        rec.ai.rawScore = raw;
+        rec.ai.score = Math.max(0, raw - AREA_NEAR_PENALTY);
+        rec.ai.penalty = { points: AREA_NEAR_PENALTY, reason: `fuori dall'area disegnata di ${km.toFixed(1).replace('.', ',')} km` };
+      } else if (rec.ai.rawScore != null || rec.ai.penalty) {
+        rec.ai.score = raw;
+        delete rec.ai.rawScore;
+        delete rec.ai.penalty;
+      }
+    }
     const sale = contrattoOf(rec) === 'vendita';
     const rent = p.budget && !sale ? rentOf(rec) : null;
     if (rent != null) rec.cost = monthlyCost(rent, speseOf(rec), p.budget!);

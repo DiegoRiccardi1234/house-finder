@@ -70,6 +70,22 @@ test('aperta: sparisce il segno anche sulla copia, va dopo le nuove, «Solo nuov
   await rm(dir, { recursive: true, force: true });
 });
 
+test('«Già viste»: solo le aperte (anche via copia) nel loro ordine; i conteggi non si azzerano a vicenda', async () => {
+  const { dir, app } = await setup();
+  await request(app).post('/api/listings/subito:2/opened').send({ opened: true });
+  const res = await request(app).get('/api/listings?status=active&soloViste=1');
+  // La 3 è contattata (aperta dal seme), la 2 aperta adesso: per voto, senza le nuove davanti.
+  assert.deepEqual(res.body.map((r: { key: string }) => r.key), ['subito:2', 'subito:3']);
+  assert.equal(res.headers['x-new-count'], '1', 'la nuova resta contata anche con «Già viste» acceso');
+  assert.equal(res.headers['x-seen-count'], '2');
+  const nuove = await request(app).get('/api/listings?status=active&soloNuove=1');
+  assert.equal(nuove.headers['x-seen-count'], '2', 'e le già viste con «Solo nuove» acceso');
+  // Fra tutti, anche scartati: la copia scartata su Immobiliare è aperta (stessa casa), la 4 scartata mai aperta no.
+  const tutti = (await request(app).get('/api/listings?soloViste=1')).body as { key: string }[];
+  assert.deepEqual(tutti.map((r) => r.key).sort(), ['immobiliare:9', 'subito:2', 'subito:3']);
+  await rm(dir, { recursive: true, force: true });
+});
+
 test('aperta durante la scansione: si segna lo stesso (non tocca l\'archivio)', async () => {
   const { dir, app } = await setup();
   assert.equal((await request(app).post('/api/runs').send({ channels: ['subito'] })).status, 202);

@@ -189,6 +189,21 @@ const CHANNEL_LABEL: Record<string, string> = {
   'fb-marketplace': 'FB market',
 };
 
+/**
+ * Un colore per fonte, per riconoscerla a colpo d'occhio sulla foto (Diego, 10/12): Facebook blu,
+ * Subito arancio, Idealista giallo, Immobiliare magenta (il blu è già di Facebook). Pieni e fissi,
+ * non del tema: stanno sopra una foto, chiara o scura. Testo ≥ 5:1 su ognuno.
+ */
+const FB_COLOR = { bg: '#1565d8', fg: '#ffffff' };
+const CHANNEL_COLOR: Record<string, { bg: string; fg: string }> = {
+  facebook: FB_COLOR,
+  'fb-group': FB_COLOR,
+  'fb-marketplace': FB_COLOR,
+  subito: { bg: '#f08a24', fg: '#2a1400' },
+  idealista: { bg: '#f2e66b', fg: '#383000' },
+  immobiliare: { bg: '#c2185b', fg: '#ffffff' },
+};
+
 /** Un doppione su un portale si chiama col portale («Idealista»); un ripost FB resta «post 2, 3…». */
 function portalOf(url: string): string | undefined {
   const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
@@ -455,9 +470,18 @@ export function ListingCard({
       <div className="relative h-40 bg-surface-3">
         <Thumb rec={rec} />
         <span className="absolute left-2 top-2 flex gap-1.5">
-          <Badge mono tone="neutral" className="bg-surface-hi/90 backdrop-blur">
-            {CHANNEL_LABEL[rec.channel] ?? rec.channel}
-          </Badge>
+          {CHANNEL_COLOR[rec.channel] ? (
+            <span
+              className="rounded-full px-2 py-0.5 text-[0.6rem] font-semibold uppercase leading-tight tracking-[0.08em] shadow"
+              style={{ fontFamily: 'var(--font-mono)', background: CHANNEL_COLOR[rec.channel]!.bg, color: CHANNEL_COLOR[rec.channel]!.fg }}
+            >
+              {CHANNEL_LABEL[rec.channel] ?? rec.channel}
+            </span>
+          ) : (
+            <Badge mono tone="neutral" className="bg-surface-hi/90 backdrop-blur">
+              {CHANNEL_LABEL[rec.channel] ?? rec.channel}
+            </Badge>
+          )}
           {rec.fresh && (
             <span
               title="Non l'hai ancora aperta sul portale"
@@ -548,7 +572,10 @@ export function ListingCard({
         )}
         {rec.outsideKm != null && rec.status !== 'dismissed' && (
           <p className="text-xs text-ink-soft">
-            <Badge tone="warn">fuori area</Badge> a {km(rec.outsideKm)} dal disegno, ma vicina {rec.transit?.preferita ? 'con una linea preferita' : 'a piedi o coi mezzi'}.
+            <Badge tone="warn">fuori area</Badge> a {km(rec.outsideKm)} dal disegno,{' '}
+            {rec.ai?.penalty
+              ? <>di poco: voto {rec.ai.rawScore} −{rec.ai.penalty.points} = {rec.ai.score}. Decidi tu se scartarla.</>
+              : <>ma vicina {rec.transit?.preferita ? 'con una linea preferita' : 'a piedi o coi mezzi'}.</>}
           </p>
         )}
         {rec.daChiedere?.length ? (

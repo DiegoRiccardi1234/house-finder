@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-10
+
+### Added
+- "Già viste" button next to "Solo nuove": only the houses you have already opened on the portal,
+  in the order you chose. New houses always sit at the top of the list, so the ones you had already
+  seen were pushed down even with the highest score. The two buttons exclude each other, and each
+  shows its count with the other filters applied.
+- Each source has its own colour on the card: Facebook blue, Subito orange, Idealista yellow,
+  Immobiliare magenta.
+
+### Changed
+- A house just outside the area drawn on the map (up to 500 m past the edge, with a precise street)
+  now stays in the list with its score lowered by 10, instead of being dismissed. The card shows the
+  score before and after, so you decide whether to dismiss it. Below your minimum score it is still
+  dismissed, and the reason says so. Houses farther out stay dismissed unless they are close on foot
+  or by a preferred line, as before.
+
 ## [1.13.2] - 2026-12-10
 
 ### Fixed

@@ -91,6 +91,7 @@ export function FilterBar({
   hidden,
   privateCount = null,
   newCount = null,
+  seenCount = null,
   searches,
   channels,
   cities,
@@ -106,6 +107,8 @@ export function FilterBar({
   privateCount?: number | null;
   /** Quante mai aperte sul portale, coi filtri di adesso. */
   newCount?: number | null;
+  /** Quante già aperte sul portale, coi filtri di adesso. */
+  seenCount?: number | null;
   /** Le città vengono dai profili di ricerca configurati, non da una lista fissa. */
   searches: SearchProfile[];
   channels: ChannelMeta[];
@@ -185,9 +188,16 @@ export function FilterBar({
             ))}
           </div>
         )}
-        <Toggle on={filters.soloNuove} onClick={() => set('soloNuove', !filters.soloNuove)}>
-          Solo nuove{newCount != null && !filters.soloNuove ? ` (${newCount})` : ''}
-        </Toggle>
+        {/* Le nuove stanno sempre in cima: «Già viste» toglie loro il posto e lascia l'ordine scelto
+            (Diego, 10/12). Uno esclude l'altro. */}
+        <div className="flex gap-1" role="group" aria-label="Nuove o già viste">
+          <Toggle on={filters.soloNuove} onClick={() => onChange({ ...filters, soloNuove: !filters.soloNuove, soloViste: false })}>
+            Solo nuove{newCount != null && !filters.soloNuove ? ` (${newCount})` : ''}
+          </Toggle>
+          <Toggle on={filters.soloViste} onClick={() => onChange({ ...filters, soloViste: !filters.soloViste, soloNuove: false })}>
+            Già viste{seenCount != null && !filters.soloViste ? ` (${seenCount})` : ''}
+          </Toggle>
+        </div>
         <Toggle on={filters.soloPrivati} onClick={() => set('soloPrivati', !filters.soloPrivati)}>
           Solo privati{privateCount != null && !filters.soloPrivati ? ` (${privateCount})` : ''}
         </Toggle>

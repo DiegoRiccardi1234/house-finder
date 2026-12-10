@@ -103,6 +103,9 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile, 
   const arredato = str(q, 'arredato');
   const soloPrivati = q.soloPrivati === '1';
   const soloNuove = q.soloNuove === '1';
+  // Il contrario di «Solo nuove»: le nuove stanno sempre in cima e coprivano le già viste col voto
+  // più alto (Diego, 10/12). Già vista = aperta sul portale, lei o una copia.
+  const soloViste = q.soloViste === '1';
   // Affitto o vendita: con le due insieme i prezzi (€/mese e € totali) non stanno nello stesso elenco.
   const contratto = str(q, 'contratto');
   const minScore = num(q, 'minScore') ?? 0;
@@ -143,6 +146,7 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile, 
     if (arredato && r.fields?.arredato !== arredato) return false;
     if (soloPrivati && (r.fields?.contatto === 'agenzia' || r.fields?.contatto === 'servizio')) return false;
     if (soloNuove && !r.fresh) return false;
+    if (soloViste && !opened?.has(r.listing.url)) return false;
     if (contratto === 'vendita' && r.listing.contratto !== 'vendita') return false;
     if (contratto === 'affitto' && r.listing.contratto === 'vendita') return false;
     if (city) {

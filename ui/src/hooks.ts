@@ -256,6 +256,7 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
   const [total, setTotal] = useState(0);
   const [privateCount, setPrivateCount] = useState<number | null>(null);
   const [newCount, setNewCount] = useState<number | null>(null);
+  const [seenCount, setSeenCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -275,13 +276,14 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     setError(null);
     api
       .listingsWithHidden(effective, ac.signal)
-      .then(({ items: rows, autoDismissed: hidden, total: all, privateCount: priv, newCount: fresh }) => {
+      .then(({ items: rows, autoDismissed: hidden, total: all, privateCount: priv, newCount: fresh, seenCount: seen }) => {
         if (ac.signal.aborted) return;
         setItems(rows);
         setAutoDismissed(hidden);
         setTotal(all);
         setPrivateCount(priv);
         setNewCount(fresh);
+        setSeenCount(seen);
       })
       .catch((e: Error) => {
         if (ac.signal.aborted || e.name === 'AbortError') return;
@@ -331,7 +333,9 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     const group = new Set([rec.listing.url, ...(rec.alsoIn ?? [])]);
     const touch = (r: StoredListing) => group.has(r.listing.url) || (r.alsoIn ?? []).includes(rec.listing.url);
     setItems((prev) => prev.map((r) => (touch(r) ? { ...r, fresh: !opened && r.status !== 'dismissed' } : r)));
-    setNewCount((n) => (n == null ? n : Math.max(0, n + (opened ? -1 : 1) * items.filter((r) => touch(r) && r.status !== 'dismissed').length)));
+    const moved = items.filter((r) => touch(r) && r.status !== 'dismissed').length;
+    setNewCount((n) => (n == null ? n : Math.max(0, n + (opened ? -1 : 1) * moved)));
+    setSeenCount((n) => (n == null ? n : Math.max(0, n + (opened ? 1 : -1) * moved)));
     try {
       await api.setOpened(key, opened);
     } catch (e) {
@@ -339,7 +343,7 @@ export function useListings(filters: ListingFilters, refreshToken = 0, onChanged
     }
   }, [items]);
 
-  return { items, autoDismissed, total, privateCount, newCount, loading, error, actionError, refresh, setStatus, setNote, setOpened };
+  return { items, autoDismissed, total, privateCount, newCount, seenCount, loading, error, actionError, refresh, setStatus, setNote, setOpened };
 }
 
 /**

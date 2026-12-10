@@ -29,6 +29,7 @@ export const DEFAULT_FILTERS: ListingFilters = {
   arredato: '',
   soloPrivati: false,
   soloNuove: false,
+  soloViste: false,
   contratto: '',
   priceMin: '',
   priceMax: '',
@@ -81,7 +82,7 @@ export function Dashboard({
   onArchiveChanged: () => void;
   onAddListing: (url: string) => Promise<string | null>;
 }) {
-  const { items, autoDismissed, total, privateCount, newCount, loading, error, actionError, refresh, setStatus, setNote, setOpened } = useListings(filters, refreshToken, onArchiveChanged);
+  const { items, autoDismissed, total, privateCount, newCount, seenCount, loading, error, actionError, refresh, setStatus, setNote, setOpened } = useListings(filters, refreshToken, onArchiveChanged);
   // Le nuove nel titolo della scheda del browser: si vede anche con l'app in un'altra scheda.
   useEffect(() => {
     document.title = newCount ? `(${newCount}) House Finder` : 'House Finder';
@@ -142,6 +143,7 @@ export function Dashboard({
             hidden={autoDismissed}
             privateCount={privateCount}
             newCount={newCount}
+            seenCount={seenCount}
             searches={searches}
             channels={channels}
             cities={cities}

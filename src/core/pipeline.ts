@@ -1128,7 +1128,8 @@ export async function reviewGalleries(store: ListingStore, profile: Profile, log
           photos: photos.length,
           plans: plans.length,
           summary,
-          scoreBefore: r.ai?.score ?? null,
+          // Il voto dell'AI, senza il calo delle regole: si confronta col voto nuovo, anche lui senza.
+          scoreBefore: r.ai?.rawScore ?? r.ai?.score ?? null,
           ...(planimetrie.length ? { planimetrie } : {}),
         };
         // La scheda le mostra tutte: prima la copertina, poi le foto e le planimetrie in locale.

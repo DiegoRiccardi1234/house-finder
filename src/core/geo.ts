@@ -64,6 +64,13 @@ export const ZONE_FAR_KM = 1.5;
  */
 export const STREET_MARGIN_KM = 0.3;
 
+/**
+ * Fuori dal disegno, ma di poco: fino a qui la casa resta in lista col voto più basso
+ * (`AREA_NEAR_PENALTY`) e decidi tu se scartarla. Deciso da Diego il 10/12 (500 m, −10).
+ */
+export const AREA_NEAR_KM = 0.5;
+export const AREA_NEAR_PENALTY = 10;
+
 /** Abbastanza preciso per decidere "dentro o fuori"? Un quartiere intero no. */
 export function preciseEnough(g: GeoPoint | null | undefined): g is GeoPoint {
   return Boolean(g && (g.precision === 'address' || g.precision === 'street'));

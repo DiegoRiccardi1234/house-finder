@@ -70,6 +70,7 @@ function buildQuery(f: ListingFilters): string {
   if (f.arredato) p.set('arredato', f.arredato);
   if (f.soloPrivati) p.set('soloPrivati', '1');
   if (f.soloNuove) p.set('soloNuove', '1');
+  if (f.soloViste) p.set('soloViste', '1');
   if (f.contratto) p.set('contratto', f.contratto);
   const num = (k: string, v: string) => { if (v.trim() && Number.isFinite(Number(v))) p.set(k, v.trim()); };
   num('priceMin', f.priceMin);
@@ -109,6 +110,7 @@ export const api = {
       total: Number(r.headers.get('X-Total-Listings') ?? items.length),
       privateCount: r.headers.has('X-Private-Count') ? Number(r.headers.get('X-Private-Count')) : null,
       newCount: r.headers.has('X-New-Count') ? Number(r.headers.get('X-New-Count')) : null,
+      seenCount: r.headers.has('X-Seen-Count') ? Number(r.headers.get('X-Seen-Count')) : null,
     };
   },
 

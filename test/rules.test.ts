@@ -296,6 +296,34 @@ test('area: una via precisa entro 300 m dal bordo resta, oltre si scarta con la 
   assert.match(v!.reason, /a 1,1 km dal bordo/);
 });
 
+test('area: fuori di poco (300-500 m) resta col voto −10, una volta sola; ridisegnata l\'area il voto torna (10/12)', () => {
+  const ai = (score: number) => ({ score, verdict: 'ok', pros: [], cons: [], worthVisit: false });
+  // 45.064 è ~0,4 km a nord del bordo (45.06).
+  const poco = rec({ ai: ai(80), geo: { lat: 45.064, lng: 7.65, precision: 'address', source: 'geocode' } });
+  assert.equal(checkRules(poco, profile()), null);
+  applyRules([poco], profile(), NOW);
+  applyRules([poco], profile(), NOW);
+  assert.equal(poco.status, 'new');
+  assert.equal(poco.ai?.score, 70, 'il calo non si somma a ogni giro');
+  assert.equal(poco.ai?.rawScore, 80);
+  assert.match(poco.ai!.penalty!.reason, /fuori dall'area disegnata di 0,4 km/);
+  // Col calo sotto il voto minimo: scartata, e il motivo dice il calo.
+  const debole = rec({ ai: ai(45), geo: { lat: 45.064, lng: 7.65, precision: 'address', source: 'geocode' } });
+  applyRules([debole], profile({ votoMinimo: 40 }), NOW);
+  assert.equal(debole.auto?.rule, 'voto');
+  assert.match(debole.auto!.reason, /voto 35 \(45 −10: fuori dall'area disegnata di 0,4 km\), sotto il tuo minimo di 40/);
+  // Area allargata: dentro, il voto torna quello dell'AI.
+  const larga = profile({ zones: [{ city: 'torino', keep: [], avoid: [], area: { polygon: [[45.02, 7.63], [45.07, 7.63], [45.07, 7.68], [45.02, 7.68]] } }] });
+  applyRules([poco], larga, NOW);
+  assert.equal(poco.ai?.score, 80);
+  assert.equal(poco.ai?.rawScore, undefined);
+  assert.equal(poco.ai?.penalty, undefined);
+  // Entro 300 m: nessun calo.
+  const bordo = rec({ ai: ai(80), geo: { lat: 45.062, lng: 7.65, precision: 'address', source: 'geocode' } });
+  applyRules([bordo], profile(), NOW);
+  assert.equal(bordo.ai?.score, 80);
+});
+
 test('esclusione esplicita («solo studenti») scartata con qualunque voto; vincolo ambiguo con voto alto «da chiedere» (09/12)', () => {
   const ai = (score: number) => ({ score, verdict: '', pros: [], cons: [], worthVisit: score >= 70 });
   const basso = rec({ ai: ai(40) }, { conflitto_inquilino: 'si', motivo_conflitto: 'solo studenti' });

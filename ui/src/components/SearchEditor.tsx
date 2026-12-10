@@ -372,7 +372,9 @@ function WhereCity({ zona, cityLabel, onZona }: { zona: CityZones; cityLabel: st
         <h4 className="text-base text-ink">Area in cui cercare</h4>
         <p className="max-w-[72ch] text-sm text-muted">
           Clicca sulla mappa per disegnarla, come su Immobiliare. Un annuncio con la via fuori dall'area va fra gli
-          scartati (lo ritrovi lì); uno che non dice la via resta, con «posizione da verificare».
+          scartati (lo ritrovi lì); fuori di poco (entro 500 m) resta, col voto più basso di 10; uno che non dice
+          la via resta, con «posizione da verificare». Cambiata l'area, le case già trovate si rimettono in lista o
+          si scartano subito, senza rifare la scansione.
         </p>
         <Suspense fallback={<p className="text-sm text-muted">Carico la mappa…</p>}>
           <AreaEditor polygon={polygon} riferimento={zona.riferimento} center={center} onChange={(p) => onZona({ area: p.length ? { polygon: p } : null })} />

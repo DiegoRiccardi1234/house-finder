@@ -121,6 +121,10 @@ export interface AiScore {
   pros: string[];
   cons: string[];
   worthVisit: boolean;
+  /** Il voto dato dall'AI, quando `score` è stato abbassato da una regola (`penalty`). */
+  rawScore?: number;
+  /** Il calo applicato dalle regole (oggi: casa fuori dall'area di poco). Rifatto a ogni giro. */
+  penalty?: { points: number; reason: string };
 }
 
 export type Furnished = 'sì' | 'parziale' | 'no';

@@ -359,8 +359,14 @@ export function createApp(deps: AppDeps): Express {
     // Quanti resterebbero con «Solo privati», con gli altri filtri di adesso: il tasto lo dice prima del clic.
     const priv = req.query.soloPrivati === '1' ? list.length : queryListings(all, { ...(req.query as Record<string, unknown>), soloPrivati: '1' }, loadProfile(), openedUrls).length;
     res.setHeader('X-Private-Count', String(priv));
-    // Le nuove (mai aperte) con i filtri di adesso, per il tasto «Solo nuove» e il titolo della scheda.
-    res.setHeader('X-New-Count', String(list.filter((r) => r.fresh).length));
+    // Nuove (mai aperte) e già viste con gli altri filtri di adesso, per i tasti «Solo nuove» e
+    // «Già viste» e il titolo della scheda: contate senza quei due tasti, se no uno azzera l'altro.
+    const q = req.query as Record<string, unknown>;
+    const base = q.soloNuove === '1' || q.soloViste === '1'
+      ? queryListings(all, { ...q, soloNuove: '', soloViste: '' }, loadProfile(), openedUrls)
+      : list;
+    res.setHeader('X-New-Count', String(base.filter((r) => r.fresh).length));
+    res.setHeader('X-Seen-Count', String(base.filter((r) => openedUrls.has(r.listing.url)).length));
     res.json(list);
   });
 

@@ -29,6 +29,10 @@ export interface AiScore {
   pros: string[];
   cons: string[];
   worthVisit: boolean;
+  /** Il voto dell'AI prima del calo delle regole (`penalty`). */
+  rawScore?: number;
+  /** Calo delle regole: oggi la casa fuori dall'area di poco. */
+  penalty?: { points: number; reason: string };
 }
 
 export type Furnished = 'sì' | 'parziale' | 'no';
@@ -507,6 +511,8 @@ export interface ListingFilters {
   soloPrivati: boolean;
   /** Solo le case mai aperte sul portale. */
   soloNuove: boolean;
+  /** Solo le case già aperte sul portale: il contrario di `soloNuove`, mai tutti e due accesi. */
+  soloViste: boolean;
   /** '' tutte · 'affitto' · 'vendita': si sceglie solo se le ricerche hanno tutti e due. */
   contratto: '' | 'affitto' | 'vendita';
   priceMin: string;
