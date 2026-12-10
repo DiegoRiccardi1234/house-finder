@@ -172,8 +172,15 @@ export function smartTitle(text: string, opts: { skipAuthor?: boolean; skipPrice
   return fb.length > max ? fb.slice(0, max - 1) + '…' : fb;
 }
 
-/** Testo compattato e troncato, da dare al giudizio AI. */
-export function cleanText(text: string, max = 500): string {
+/**
+ * Testo compattato e troncato, da dare al giudizio AI.
+ *
+ * 3000 come `DESC_MAX` dell'AI (dalla 1.13.2). Prima era 500, da quando il testo si leggeva dalla
+ * pagina e arrivava comunque tagliato a «Altro…»; dal 03/12 i post arrivano interi dai dati, e il
+ * limite a 500 tagliava ancora 33 annunci su 53 (10/12): spese, contratto e «solo studentesse»
+ * stanno spesso in fondo al post.
+ */
+export function cleanText(text: string, max = 3000): string {
   const t = (text || '').replace(/\s+/g, ' ').trim();
   return t.length > max ? t.slice(0, max - 1) + '…' : t;
 }

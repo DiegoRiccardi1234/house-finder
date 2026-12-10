@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.2] - 2026-12-10
+
+### Fixed
+- Facebook posts are read in full again. Since 1.9 the whole text came from the page data, without
+  clicking "Altro", but the app still cut it at 500 characters, a leftover from when the text was
+  read from the page: on 10/12 one group had 33 posts out of 53 cut, often right before the costs,
+  the contract or "only female students". Now the text is kept up to 3000 characters, the same
+  limit the AI reads for every portal. Applies to groups and Marketplace.
+- A house already in the list whose post had been saved cut, and is now read in full, is scored
+  again once with the whole text.
+
 ## [1.13.1] - 2026-12-09
 
 ### Added

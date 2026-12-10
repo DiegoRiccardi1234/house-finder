@@ -136,6 +136,12 @@ export const REASON_MAX = 300;
  * già raccolto dal portale): i dati nuovi vincono, ma quelli che mancano non cancellano i vecchi.
  * Senza, una mail con titolo = testo del link e niente descrizione impoveriva il record.
  */
+/** Il testo di prima era tagliato («…» in fondo) e quello di adesso lo continua. */
+export function readWhole(before: string | null | undefined, after: string | null | undefined): boolean {
+  if (!before || !after || !before.endsWith('…') || after.length <= before.length) return false;
+  return after.startsWith(before.slice(0, -1));
+}
+
 function mergeListing(prev: Listing | undefined, next: Listing): Listing {
   if (!prev) return next;
   const keep = <T>(n: T | null | undefined, p: T | null | undefined): T | null | undefined =>
@@ -273,6 +279,10 @@ export class ListingStore {
     if (prev?.planimetrie?.length) rec.planimetrie = prev.planimetrie;
     // Un voto dato adesso ha letto il testo di adesso: il segno «testo cambiato» non serve più.
     if (prev?.textChanged && !patch.ai) rec.textChanged = true;
+    // 1.13.2: un post salvato tagliato («…», Facebook fino alla 1.13.1 a 500 caratteri) e riletto
+    // intero: il voto aveva letto metà testo, si rifà una volta. Solo questo caso, non ogni testo
+    // diverso: un post FB cambia di poco a ogni lettura e si rivoterebbe a ogni scansione.
+    if (!patch.ai && prev?.ai && prev.status !== 'dismissed' && readWhole(prev.listing.desc, rec.listing.desc)) rec.textChanged = true;
     if (prev?.criteriaChanged && !patch.ai) rec.criteriaChanged = true;
     if (patch.scoredContact !== undefined) rec.scoredContact = patch.scoredContact;
     else if (prev && 'scoredContact' in prev) rec.scoredContact = prev.scoredContact;

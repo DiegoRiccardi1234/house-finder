@@ -105,6 +105,10 @@ test('firstLine: prima riga non vuota, troncata', () => {
 test('cleanText: compatta spazi e tronca', () => {
   assert.equal(cleanText('a\n\n  b   c'), 'a b c');
   assert.ok(cleanText('y'.repeat(1000), 500).length <= 500);
+  // 1.13.2: un post lungo resta intero fino al limite dell'AI (prima si tagliava a 500).
+  const long = 'Affittasi bilocale arredato. ' + 'x'.repeat(1400) + ' Spese condominiali 60 euro, solo lavoratori.';
+  assert.equal(cleanText(long), long);
+  assert.ok(cleanText('y'.repeat(5000)).length <= 3000);
 });
 
 test('smartTitle: post gruppo salta autore + meta', () => {

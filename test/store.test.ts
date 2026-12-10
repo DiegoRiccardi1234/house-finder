@@ -59,6 +59,26 @@ test('upsert successivo preserva firstSeen e status, aggiorna lastSeen e patch',
   assert.equal(rec.listing.price, 640); // contenuto aggiornato
 });
 
+test('upsert: post salvato tagliato e riletto intero → si rivota una volta; testo diverso no', async () => {
+  const s = await ListingStore.load(tmpPath());
+  const ai = { score: 60, verdict: 'ok', pros: [], cons: [], worthVisit: true };
+  const fb = (desc: string) => listing({ source: 'fb-group', id: '9', url: 'https://www.facebook.com/groups/1/posts/9/', desc });
+  const cut = '[Gruppo · torino] Affittasi bilocale arredato, spese…';
+  s.upsert(fb(cut), '2026-12-09T10:00:00.000Z', { ai });
+  const whole = s.upsert(fb('[Gruppo · torino] Affittasi bilocale arredato, spese 60 euro, solo lavoratori.'), '2026-12-10T10:00:00.000Z');
+  assert.equal(whole.textChanged, true);
+  // Votato di nuovo: il segno se ne va, e la stessa lettura non lo rimette.
+  s.upsert(whole.listing, '2026-12-10T10:05:00.000Z', { ai });
+  assert.equal(s.upsert(whole.listing, '2026-12-11T10:00:00.000Z').textChanged, undefined);
+  // Un testo semplicemente diverso (non la continuazione del tagliato) non rivota.
+  s.upsert(fb('Altro testo…'), '2026-12-11T11:00:00.000Z', { ai });
+  assert.equal(s.upsert(fb('Testo nuovo e più lungo del precedente'), '2026-12-11T12:00:00.000Z').textChanged, undefined);
+  // Scartato: niente voto da rifare.
+  s.setStatus('fb-group:9', 'dismissed');
+  s.upsert(fb('Breve…'), '2026-12-11T13:00:00.000Z', { ai });
+  assert.equal(s.upsert(fb('Breve ma intero.'), '2026-12-11T14:00:00.000Z').textChanged, undefined);
+});
+
 test('upsert: fields salvato, round-trip e preservato al re-upsert', async () => {
   const path = tmpPath();
   try {
