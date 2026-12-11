@@ -376,6 +376,11 @@ function WhereCity({ zona, cityLabel, onZona }: { zona: CityZones; cityLabel: st
           la via resta, con «posizione da verificare». Cambiata l'area, le case già trovate si rimettono in lista o
           si scartano subito, senza rifare la scansione.
         </p>
+        <p className="max-w-[72ch] text-sm text-muted">
+          Immobiliare, Idealista, Wikicasa e Casa.it cercano solo qui, fino a 1 km fuori: leggono meno pagine. Subito,
+          Bakeca e Facebook cercano in tutta la città, perché molti loro annunci non dicono dove sono. Se allarghi
+          l'area, le case delle parti nuove arrivano con la scansione dopo.
+        </p>
         <Suspense fallback={<p className="text-sm text-muted">Carico la mappa…</p>}>
           <AreaEditor polygon={polygon} riferimento={zona.riferimento} center={center} onChange={(p) => onZona({ area: p.length ? { polygon: p } : null })} />
         </Suspense>

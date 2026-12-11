@@ -60,6 +60,8 @@ visit?" verdict** — plus a dashboard to track what you already contacted or di
 
 - **Eight channels, one archive** — portal emails (IMAP), Subito, Immobiliare, Idealista, Bakeca,
   Wikicasa, Casa.it and Facebook (groups + Marketplace) are normalised into a single deduplicated store.
+  With an area drawn on the map, Immobiliare, Idealista, Wikicasa and Casa.it search only there (1 km
+  wider); Subito, Bakeca and Facebook read the whole city, since many of their listings give no street.
 - **Rent or buy** — each search is for renting or for buying. Houses for sale get an estimated
   mortgage payment, purchase costs, cash needed and price per m² against the houses nearby.
 - **Criteria in plain language** — no rule DSL: you write what you want in `data/criteria.md`
@@ -251,6 +253,8 @@ più una dashboard per tenere traccia di chi hai già contattato o scartato.
 
 - **Otto canali, un solo archivio** — mail dei portali (IMAP), Subito, Immobiliare, Idealista, Bakeca,
   Wikicasa, Casa.it e Facebook (gruppi + Marketplace) normalizzati in un archivio unico deduplicato.
+  Con un'area disegnata sulla mappa, Immobiliare, Idealista, Wikicasa e Casa.it cercano solo lì (1 km
+  più larga); Subito, Bakeca e Facebook leggono tutta la città, perché molti annunci non dicono la via.
 - **Criteri in linguaggio naturale** — nessun DSL di regole: scrivi cosa cerchi in `data/criteria.md`
   (budget, must-have, whitelist quartieri), a giudicare ci pensa il modello.
 - **Una chiamata AI per gruppo** — `scoreBatch` manda ~10 annunci per richiesta ed estrae i **campi

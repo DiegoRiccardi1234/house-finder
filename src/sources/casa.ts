@@ -26,6 +26,14 @@ import { furnishedWord } from './ld.js';
 const IMG = 'https://images-1.casa.it';
 
 export function casaUrl(p: SearchProfile): string {
+  if (p.area) {
+    // 1.17.0, verificato dal vivo l'11/12 (il link che dà il sito dopo «Disegna»): `/srp/?…&geopolygon=
+    // [{"polygon":[[lat,lng],…]}]` = solo nel disegno, anche con `&publisher=privati` e `&page=N`.
+    const tr = p.contratto === 'vendita' ? 'vendita' : 'affitto';
+    const poly = JSON.stringify([{ polygon: [...p.area, p.area[0]!] }]);
+    const price = p.maxPrice ? `&price=-${p.maxPrice}` : '';
+    return `https://www.casa.it/srp/?tr=${tr}&propertyTypeGroup=casa${price}&geopolygon=${encodeURIComponent(poly)}&sortType=date-desc`;
+  }
   const c = requireCity(p.city);
   const q = new URLSearchParams({ sortType: 'date-desc' });
   if (p.maxPrice) q.set('priceMax', String(p.maxPrice));
@@ -217,6 +225,7 @@ const withParam = (u: string, k: string, v: string): string => {
 export const casa: Source = {
   name: 'casa',
   privati: 'filtro',
+  area: true,
 
   buildUrl: casaUrl,
 

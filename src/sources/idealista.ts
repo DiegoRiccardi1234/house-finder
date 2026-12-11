@@ -1,3 +1,4 @@
+import { encodePolyline } from '../core/search-area.js';
 import type { BrowserContext } from 'playwright';
 import type { Listing, SearchProfile, Source } from '../core/types.js';
 import { paginate } from './paging.js';
@@ -184,6 +185,7 @@ export function roomsSlug(p: Pick<SearchProfile, 'minRooms' | 'maxRooms'>): stri
 
 export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'idealista',
+  area: true,
 
   buildUrl(p) {
     return idealista.pageUrl(p, 1);
@@ -195,12 +197,20 @@ export const idealista: Source & { pageUrl(p: SearchProfile, n: number): string 
    * Il filtro si mette solo per un numero di locali preciso: più valori insieme non sono provati.
    */
   pageUrl(p: SearchProfile, n: number) {
-    const base = `https://www.idealista.it/${cityPath(p.city, 'idealista', p.contratto)}`;
     const filters = [p.maxPrice ? `con-prezzo_${p.maxPrice}` : null, roomsSlug(p)].filter(Boolean).join(',');
+    const ordine = p.privati ? 'da-privati-asc' : 'pubblicazione-desc';
+    if (p.area) {
+      // 1.17.0, verificato dal vivo l'11/12 (link della pagina): `/aree/affitto-case/<filtri>/lista-2?shape=((…))`
+      // = solo nel disegno (Torino ≤825 € bilocali da 268 a 28). Le pagine qui sono `lista-N` senza `.htm`.
+      const kind = cityPath(p.city, 'idealista', p.contratto).split('/')[0];
+      const shape = encodeURIComponent(`((${encodePolyline(p.area)}))`);
+      return `https://www.idealista.it/aree/${kind}/${filters ? `${filters}/` : ''}${n > 1 ? `lista-${n}` : ''}?shape=${shape}&ordine=${ordine}`;
+    }
+    const base = `https://www.idealista.it/${cityPath(p.city, 'idealista', p.contratto)}`;
     const page = n > 1 ? `lista-${n}.htm` : '';
     // `da-privati-asc` (verificato dal vivo il 09/12): prima i privati, poi le agenzie; ci si ferma alla
     // prima pagina con un'agenzia (`stopWhen`).
-    return `${base}${filters ? `${filters}/` : ''}${page}?ordine=${p.privati ? 'da-privati-asc' : 'pubblicazione-desc'}`;
+    return `${base}${filters ? `${filters}/` : ''}${page}?ordine=${ordine}`;
   },
 
   async fetch(p, ctx, opts) {

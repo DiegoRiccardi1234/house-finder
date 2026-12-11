@@ -124,6 +124,7 @@ export function parseNextData(data: ImmNextData | null): Listing[] {
 
 export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'immobiliare',
+  area: true,
 
   buildUrl(p) {
     const base = `https://www.immobiliare.it/${cityPath(p.city, 'immobiliare', p.contratto)}`;
@@ -136,7 +137,10 @@ export const immobiliare: Source & { pageUrl(p: SearchProfile, n: number): strin
     // Verificato dal vivo il 09/12: `noAgenzie=1` mette i privati in testa, poi le agenzie (non le
     // toglie). La scansione si ferma alla prima pagina con un'agenzia (`stopWhen`).
     if (p.privati) q.set('noAgenzie', '1');
-    return `${base}?${q.toString()}`;
+    // 1.17.0, verificato dal vivo l'11/12: `vrt=lat,lng;lat,lng;…` = cerca solo nel disegno (Torino
+    // ≤825 € bilocali da 447 a 51, tutti dentro). Scritto a mano: col `%3B` di URLSearchParams non è provato.
+    const vrt = p.area ? `&vrt=${p.area.map(([lat, lng]) => `${lat},${lng}`).join(';')}` : '';
+    return `${base}?${q.toString()}${vrt}`;
   },
 
   /** Verificato dal vivo il 06/12: `&pag=2` = seconda pagina, 25 annunci l'una. */

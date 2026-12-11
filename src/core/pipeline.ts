@@ -21,6 +21,7 @@ import { readImmobiliareDetail } from '../sources/immobiliare.js';
 import { GoneError } from '../sources/page-utils.js';
 import { applyIdealistaMedia, fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
 import { applyBakecaDetail, readBakecaDetail } from '../sources/bakeca.js';
+import { portalSearchArea } from './search-area.js';
 import { closeBrowserImages } from './browser-images.js';
 import { applyWikicasaDetail, readWikicasaDetail } from '../sources/wikicasa.js';
 import { applyCasaDetail, readCasaDetail } from '../sources/casa.js';
@@ -741,7 +742,11 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           const ch = source.name as ChannelId;
           const label = variant.privati ? `${profile.id} (solo privati)` : profile.id;
           try {
-            const search = portalCap ? { ...variant, maxPrice: Math.max(variant.maxPrice, portalCap) } : variant;
+            const capped = portalCap ? { ...variant, maxPrice: Math.max(variant.maxPrice, portalCap) } : variant;
+            // 1.17.0: chi sa cercare in un'area (Immobiliare, Idealista, Casa.it col disegno, Wikicasa coi
+            // quartieri) cerca solo lì; Subito e Bakeca no (`Source.area`): perderebbero i privati.
+            const area = source.area ? portalSearchArea(fullProfile, profile.city) : null;
+            const search = area ? { ...capped, area } : capped;
             // La prima volta a fondo, poi fino alle pagine già viste (vedi `pagingPlan`).
             const key = depthKey(source.name, search);
             const plan = pagingPlan(depth, key);

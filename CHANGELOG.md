@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-11
+
+### Changed
+- Immobiliare, Idealista, Wikicasa and Casa.it now search only around the area you drew on the map,
+  1 km wider, instead of the whole city. On 11/12 the first read of the new portals collected about
+  1,700 listings for the ~100 that mattered; with the area, Immobiliare's Torino two-rooms under 825 €
+  go from 447 to 51 and Idealista's from 268 to 28. Immobiliare, Idealista and Casa.it get the drawing
+  itself; Wikicasa has no drawing in its links, so it reads its neighbourhoods whose centre is near the
+  area (10 of 24 in Torino). The rules decide as before what stays (inside, just outside, on the tram).
+- Subito, Bakeca and Facebook still read the whole city: many of their listings say no street or
+  neighbourhood, and a zone filter would lose exactly the private landlords.
+- Without a drawn area every portal reads the whole city, as before. Redrawing the area makes those
+  portals read their results once more from the start.
+- Wikicasa takes each house's position from the results page, so the rules skip houses outside the
+  area before opening their page (on 11/12 it opened 171 pages out of 174).
+- The map editor says which portals search only in the area.
+
 ## [1.16.0] - 2026-12-11
 
 ### Added

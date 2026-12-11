@@ -119,8 +119,24 @@ const DEPTH_PATH = process.env.PAGING_STATE_PATH ?? 'state/paging.json';
 
 export type DepthMarks = Record<string, string>;
 
-export function depthKey(source: string, s: { id: string; maxPrice: number; minRooms?: number; maxRooms?: number; privati?: boolean; contratto?: string }): string {
-  return `${source}:${s.id}:${s.maxPrice}:${s.minRooms ?? ''}-${s.maxRooms ?? ''}${s.contratto === 'vendita' ? ':vendita' : ''}${s.privati ? ':privati' : ''}`;
+export function depthKey(source: string, s: { id: string; maxPrice: number; minRooms?: number; maxRooms?: number; privati?: boolean; contratto?: string; area?: [number, number][] }): string {
+  return `${source}:${s.id}:${s.maxPrice}:${s.minRooms ?? ''}-${s.maxRooms ?? ''}${s.contratto === 'vendita' ? ':vendita' : ''}${s.privati ? ':privati' : ''}${s.area ? `:area-${areaHash(s.area)}` : ''}`;
+}
+
+/** Un'impronta corta dell'area: ridisegnarla fa rileggere a fondo la ricerca. */
+function areaHash(area: [number, number][]): string {
+  let h = 0;
+  for (const c of area.flat().join(',')) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+/** Più letture (una per quartiere) dette come una: pagine sommate, il motivo più serio. */
+export function mergeReports(rs: PageReport[]): PageReport {
+  const pages = rs.reduce((n, r) => n + r.pages, 0);
+  const err = rs.find((r) => r.stop === 'error');
+  if (err) return { pages, stop: 'error', ...(err.error ? { error: err.error } : {}) };
+  for (const stop of ['stopped', 'cap', 'end', 'agency'] as const) if (rs.some((r) => r.stop === stop)) return { pages, stop };
+  return { pages, stop: 'known' };
 }
 
 /** Come leggere una ricerca: a fondo la prima volta, poi fino alle pagine già viste. */

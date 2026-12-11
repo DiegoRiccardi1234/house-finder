@@ -25,6 +25,11 @@ export interface SearchProfile {
   privati?: boolean;
   /** Affitto (assente) o acquisto: con `vendita` `maxPrice` è il prezzo della casa, non il canone. */
   contratto?: Contratto;
+  /**
+   * L'area da chiedere al portale, [lat, lng] (1.17.0): quella disegnata più il margine
+   * (`core/search-area.ts`). Non si salva: la mette la scansione. Assente = tutta la città.
+   */
+  area?: [number, number][];
 }
 
 export type Contratto = 'affitto' | 'vendita';
@@ -99,6 +104,12 @@ export interface Source {
    * (Wikicasa, solo agenzie): la ricerca gemella non si fa.
    */
   privati?: 'filtro' | 'ordine' | 'no';
+  /**
+   * Sa cercare solo in un'area (`SearchProfile.area`, 1.17.0): Immobiliare e Idealista e Casa.it col
+   * disegno, Wikicasa coi suoi quartieri. Subito e Bakeca no: verificato l'11/12, da loro molti
+   * annunci non hanno posizione né quartiere, e un filtro di zona perderebbe proprio i privati.
+   */
+  area?: boolean;
 }
 
 /**

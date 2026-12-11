@@ -1,7 +1,8 @@
 import type { Page } from 'playwright';
 import type { GeoPoint, Listing, SearchProfile, Source } from '../core/types.js';
 import { gotoResilient, assertNotBlocked, assertListingPage } from './page-utils.js';
-import { paginate } from './paging.js';
+import { mergeReports, paginate, type PageReport } from './paging.js';
+import { zonesInArea } from '../core/search-area.js';
 import { requireCity } from '../config/cities.js';
 import { furnishedWord, ldIs, ldNodes, ldNum, ldText, type LdNode } from './ld.js';
 
@@ -18,15 +19,50 @@ import { furnishedWord, ldIs, ldNodes, ldNum, ldText, type LdNode } from './ld.j
  *   «Contratto»…, foto nel `__NUXT_DATA__`; annuncio che non c'è = HTTP 410.
  */
 
-export function wikicasaUrl(p: SearchProfile): string {
+/** `zonePath`: il quartiere di Wikicasa («torino/zona-santa-rita»), al posto della città. */
+export function wikicasaUrl(p: SearchProfile, zonePath?: string): string {
   const c = requireCity(p.city);
   const q = new URLSearchParams({ Ordinamento: '5' });
   if (p.maxPrice) q.set('PrezzoMassimo', String(p.maxPrice));
-  return `https://www.wikicasa.it/${p.contratto === 'vendita' ? 'vendita' : 'affitto'}-case/${c.slug}/?${q.toString()}`;
+  return `https://www.wikicasa.it/${p.contratto === 'vendita' ? 'vendita' : 'affitto'}-case/${zonePath ?? c.slug}/?${q.toString()}`;
 }
+
+export interface WikicasaZone { name: string; path: string; lat: number; lng: number }
+
+/**
+ * I quartieri della città (1.17.0). Wikicasa non ha il disegno nell'indirizzo (verificato l'11/12: la
+ * mappa disegnata chiama un'API, l'URL non cambia), ma ha 24 quartieri a Torino col loro centro:
+ * `/api-nuxt/place/zones?cityID=1272` → `urlPartName` «torino_zona-santa-rita», `latitude`, `longitude`.
+ * Il numero della città sta nel `__NUXT_DATA__` della pagina della città. Pura sul JSON: per i test.
+ */
+export function wikicasaZones(json: unknown): WikicasaZone[] {
+  if (!Array.isArray(json)) return [];
+  return json.flatMap((z: Record<string, unknown>) => {
+    const part = typeof z?.urlPartName === 'string' ? z.urlPartName : null;
+    const lat = Number(z?.latitude);
+    const lng = Number(z?.longitude);
+    if (!part || !part.includes('_') || z.searchable === false || !Number.isFinite(lat) || !Number.isFinite(lng)) return [];
+    return [{ name: String(z.zoneName ?? part), path: part.replace('_', '/'), lat, lng }];
+  });
+}
+
+const ZONES_EXPR = `(async () => {
+  const nd = document.getElementById('__NUXT_DATA__');
+  const N = nd ? JSON.parse(nd.textContent || '[]') : [];
+  const g = (x) => (typeof x === 'number' ? N[x] : x);
+  const city = N.find((o) => o && typeof o === 'object' && !Array.isArray(o) && 'istatCode' in o && 'cityId' in o);
+  const id = city ? g(city.cityId) : null;
+  if (!id) return null;
+  const r = await fetch('/api-nuxt/place/zones?cityID=' + id);
+  return r.ok ? await r.json() : null;
+})()`;
+
+export interface WikicasaPlace { lat: number; lng: number; address: string | null; publishMap: boolean }
 
 export interface WikicasaListPage {
   ld: string[];
+  /** 1.17.0: la posizione per id, dal `__NUXT_DATA__` dell'elenco (`placeDto` + `publishMap`). */
+  places?: Record<string, WikicasaPlace>;
   /** Il testo della card per id, con gli a capo: etichette («Novità, Arredato»), titolo, zona, testo. */
   cards: Record<string, string>;
   status: number | null;
@@ -68,8 +104,17 @@ function titleOf(raw: string | null, zone: string | null): string {
   return z ? `${tipo} in ${z}` : tipo;
 }
 
+/** La via ha un civico (il CAP non conta): solo allora la posizione del portale è quella della casa. */
+const hasCivic = (s: string | null | undefined): boolean => !!s && hasStreet(s) && /\d/.test(s.replace(/\(?\b\d{5}\b\)?/g, ''));
+
+/** La posizione dall'elenco (1.17.0): con la mappa pubblicata e la via col civico, come per la scheda. */
+export function wikicasaListGeo(pl: WikicasaPlace | undefined): GeoPoint | null {
+  if (!pl || !pl.publishMap || !Number.isFinite(pl.lat) || !Number.isFinite(pl.lng) || !hasCivic(pl.address)) return null;
+  return { lat: pl.lat, lng: pl.lng, precision: 'street', source: 'portal' };
+}
+
 /** Un annuncio dell'elenco: l'`item` ld+json e il testo della card. Pura, esportata per i test. */
-export function mapWikicasaItem(item: LdNode, cardText?: string): Listing | null {
+export function mapWikicasaItem(item: LdNode, cardText?: string, geo?: GeoPoint | null): Listing | null {
   const url = typeof item.url === 'string' ? item.url.split(/[?#]/)[0]! : null;
   const id = url ? wikicasaId(url) : null;
   if (!url || !id) return null;
@@ -93,6 +138,9 @@ export function mapWikicasaItem(item: LdNode, cardText?: string): Listing | null
     thumb: typeof item.image === 'string' ? item.image : null,
     desc: card.desc,
     advertiser,
+    // Con la posizione già dall'elenco le regole (area) decidono prima di aprire la scheda: l'11/12
+    // Wikicasa ne apriva 171 su 174, quasi tutte di case fuori area.
+    ...(geo ? { geo } : {}),
     ...(phone ? { phone } : {}),
     ...(furnished ? { facts: { arredato: furnished } } : {}),
   };
@@ -105,7 +153,11 @@ export function parseWikicasaPage(raw: WikicasaListPage, n = 1): Listing[] {
     .map((x) => (x.mainEntity as LdNode | undefined)?.itemListElement)
     .find((x): x is LdNode[] => Array.isArray(x));
   if (!list) throw new Error('wikicasa: elenco assente (struttura cambiata o blocco silenzioso)');
-  const listings = list.map((e) => (e?.item ? mapWikicasaItem(e.item as LdNode, raw.cards[wikicasaId(String((e.item as LdNode).url ?? '')) ?? '']) : null))
+  const listings = list.map((e) => {
+    if (!e?.item) return null;
+    const id = wikicasaId(String((e.item as LdNode).url ?? '')) ?? '';
+    return mapWikicasaItem(e.item as LdNode, raw.cards[id], wikicasaListGeo(raw.places?.[id]));
+  })
     .filter((l): l is Listing => l !== null);
   if (list.length && !listings.length) throw new Error('wikicasa: annunci presenti ma nessuno riconosciuto (struttura cambiata)');
   return listings;
@@ -181,7 +233,7 @@ export function wikicasaFromDetail(raw: WikicasaDetailRaw, url: string): Listing
   const lng = Number(g?.longitude);
   const address = (home.address ?? {}) as LdNode;
   const street = ldText(address.streetAddress);
-  const geo: GeoPoint | null = g && Number.isFinite(lat) && Number.isFinite(lng) && street && hasStreet(street) && /\d/.test(street.replace(/\(?\b\d{5}\b\)?/g, ''))
+  const geo: GeoPoint | null = g && Number.isFinite(lat) && Number.isFinite(lng) && hasCivic(street)
     ? { lat, lng, precision: 'street', source: 'portal' }
     : null;
   const pair = (re: RegExp) => raw.pairs.find(([k]) => re.test(k))?.[1]?.trim() || null;
@@ -229,7 +281,19 @@ const LIST_EXPR = `(() => {
     for (let i = 0; i < 8 && el && !/€/.test(el.innerText || ''); i++) el = el.parentElement;
     cards[m[1]] = ((el && el.innerText) || '').slice(0, 1500);
   }
-  return { ld, cards };
+  const places = {};
+  try {
+    const nd = document.getElementById('__NUXT_DATA__');
+    const N = nd ? JSON.parse(nd.textContent || '[]') : [];
+    const g = (x) => (typeof x === 'number' ? N[x] : x);
+    for (const o of N) {
+      if (!o || typeof o !== 'object' || Array.isArray(o) || !('realEstateID' in o) || !('placeDto' in o)) continue;
+      const pl = g(o.placeDto);
+      if (!pl || typeof pl !== 'object') continue;
+      places[String(g(o.realEstateID))] = { lat: Number(g(pl.latitude)), lng: Number(g(pl.longitude)), address: g(o.address) ?? null, publishMap: g(o.publishMap) === true };
+    }
+  } catch (e) {}
+  return { ld, cards, places };
 })()`;
 
 const DETAIL_EXPR = `(() => {
@@ -275,6 +339,7 @@ export async function readWikicasaDetail(page: Page, url: string): Promise<Listi
 export const wikicasa: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'wikicasa',
   privati: 'no',
+  area: true,
 
   buildUrl: wikicasaUrl,
 
@@ -285,14 +350,43 @@ export const wikicasa: Source & { pageUrl(p: SearchProfile, n: number): string }
   async fetch(p, ctx, opts) {
     const page = await ctx.newPage();
     try {
-      const listings = await paginate(async (n) => {
-        const res = await gotoResilient(page, wikicasa.pageUrl(p, n));
+      const readList = (zonePath?: string) => (n: number) => async (): Promise<Listing[]> => {
+        const url = wikicasaUrl(p, zonePath);
+        const res = await gotoResilient(page, n > 1 ? `${url}&p=${n}` : url);
         if (n > 1 && res?.status() === 404) return [];
         await page.waitForTimeout(600);
         await assertNotBlocked(page);
         const raw = (await page.evaluate(LIST_EXPR)) as Omit<WikicasaListPage, 'status'>;
         return parseWikicasaPage({ ...raw, status: res?.status() ?? null }, n);
-      }, opts);
+      };
+      // Con l'area: i quartieri il cui centro cade vicino (`zonesInArea`), una lettura ciascuno. Senza
+      // quartieri trovati (API cambiata) si legge la città intera, come prima: mai meno annunci.
+      let zones: WikicasaZone[] = [];
+      if (p.area) {
+        await gotoResilient(page, wikicasaUrl(p));
+        await assertNotBlocked(page);
+        zones = zonesInArea(wikicasaZones(await page.evaluate(ZONES_EXPR).catch(() => null)), p.area);
+      }
+      let listings: Listing[];
+      if (zones.length) {
+        const reports: PageReport[] = [];
+        const byId = new Map<string, Listing>();
+        for (const z of zones) {
+          if (opts?.signal?.aborted) break;
+          const read = readList(z.path);
+          // Un quartiere che non si apre non fa perdere gli altri: l'errore resta nel resoconto.
+          const got = await paginate((n) => read(n)(), { ...opts, report: (r) => reports.push(r) })
+            .catch((e: Error) => (reports.push({ pages: 0, stop: 'error', error: `${z.name}: ${e.message}` }), [] as Listing[]));
+          for (const l of got) if (!byId.has(l.id)) byId.set(l.id, l);
+        }
+        // Nessun quartiere letto = la ricerca è fallita, come quando non si apre la città.
+        if (reports.length && reports.every((r) => r.stop === 'error' && r.pages === 0)) throw new Error(reports[0]!.error ?? 'wikicasa: quartieri non letti');
+        opts?.report?.(mergeReports(reports));
+        listings = [...byId.values()];
+      } else {
+        const read = readList();
+        listings = await paginate((n) => read(n)(), opts);
+      }
       const targets = opts?.wantsDetail ? listings.filter((l) => opts.wantsDetail!(l)) : [];
       for (const l of targets) {
         if (opts?.signal?.aborted) break;
