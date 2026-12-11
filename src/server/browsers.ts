@@ -64,5 +64,5 @@ export async function installBrowsers(log: (line: string) => void): Promise<stri
   if (!browsersInstalled()) {
     throw new Error("L'installazione è finita senza errori ma il browser non risulta presente.");
   }
-  return 'Chromium installato: i canali Subito, Immobiliare, Idealista e Facebook sono ora disponibili.';
+  return 'Chromium installato: i portali (Subito, Immobiliare, Idealista, Bakeca, Wikicasa, Casa.it) e Facebook sono ora disponibili.';
 }

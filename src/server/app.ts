@@ -192,6 +192,9 @@ export function createApp(deps: AppDeps): Express {
         { id: 'subito', label: 'Subito', available: configured && browser, reason: !configured ? needsProfile : needsBrowser },
         { id: 'immobiliare', label: 'Immobiliare (diretto)', available: configured && browser, reason: !configured ? needsProfile : needsBrowser },
         { id: 'idealista', label: 'Idealista (diretto)', available: configured && browser, reason: !configured ? needsProfile : needsBrowser },
+        { id: 'bakeca', label: 'Bakeca', available: configured && browser, reason: !configured ? needsProfile : needsBrowser },
+        { id: 'wikicasa', label: 'Wikicasa', available: configured && browser, reason: !configured ? needsProfile : needsBrowser },
+        { id: 'casa', label: 'Casa.it', available: configured && browser, reason: !configured ? needsProfile : needsBrowser },
         {
           id: 'facebook',
           label: 'Facebook',

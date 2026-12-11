@@ -6,6 +6,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-11
+
+### Added
+- Three new portals: **Bakeca**, **Wikicasa** and **Casa.it** (Casa.it was off since its old reader
+  got prices wrong; it is rewritten on the page data). On 11/12 Bakeca had private landlords that no
+  other portal showed (corso Unione Sovietica). Each one reads the newest listings
+  first, the "private only" search where the portal can filter it (Bakeca, Casa.it; Wikicasa has
+  only agencies), and opens the page of new houses for the full text, photos, furnished, floor and
+  who publishes. Houses already found on another portal become duplicates of the one you have.
+- "Aggiungi annuncio" accepts Bakeca, Wikicasa and Casa.it links too. A Flatsearch link explains
+  to open the listing and paste the portal's link.
+- Rentals show the price per m² against the rentals nearby in your archive ("13 €/m² · +21% on the
+  zone", median of at least 8 houses within 600 m), like houses for sale already did. Information
+  only: it does not change the score.
+- "Ribassata di X €" also on rentals. When a price drops, the AI scores the house again once (it had
+  read the old price); a house dismissed only for a low score goes back in line for a new score.
+- The publisher's phone number on the card, when the portal writes it, with a "Copia" button. The
+  AI never sees it.
+- "Solo portali" button next to "Cerca adesso": every ready channel except Facebook, quicker,
+  to check a listing just published.
+
+### Fixed
+- Pages showing Cloudflare's "checking your browser" screen ("Ci siamo quasi…", seen on Wikicasa and
+  Bakeca on 11/12) are no longer read as empty or blocked: the scan waits up to 25 seconds for the
+  browser to pass the check, then reads the real page.
+- "Solo privati" counts a house as an agency when the portal says so, even before the AI has scored it.
+
+### Notes
+- On 11/12 about 85% of Bakeca's Torino rentals came from three paid "list of private landlords"
+  services (Torino Locazioni, Inquilino Diretto, Finalmente Casa): they are recognised from what they
+  write on Subito and dismissed as such, like on the other portals.
+
 ## [1.15.0] - 2026-12-10
 
 ### Changed

@@ -666,7 +666,7 @@ export function SearchEditor({ onSaved }: { onSaved?: () => void }) {
         <FotoExtraField value={p.fotoExtra ?? null} onChange={(fotoExtra) => set({ fotoExtra: fotoExtra ?? undefined })} />
         <div className="flex flex-col gap-1">
           <Toggle on={!!p.cercaPrivati} onChange={(on) => set({ cercaPrivati: on ? true : undefined })} label="Cerca anche fra i soli privati" />
-          <p className="text-xs text-faint">Una ricerca in più su Subito, Immobiliare e Idealista con i soli annunci dei privati: trova quelli che fra le agenzie finiscono in fondo. La scansione dura un po' di più.</p>
+          <p className="text-xs text-faint">Una ricerca in più su Subito, Immobiliare, Idealista, Bakeca e Casa.it con i soli annunci dei privati: trova quelli che fra le agenzie finiscono in fondo. La scansione dura un po' di più.</p>
         </div>
       </Section>
 

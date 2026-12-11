@@ -184,9 +184,11 @@ test('X-Private-Count: quanti privati con i filtri di adesso, prima di premere Â
       r.fields = { contatto } as never;
     };
     add('a', 'privato'); add('b', 'agenzia'); add('c', null);
+    // 1.16.0: senza voto, un'agenzia dichiarata dal portale non conta come privato.
+    store.upsert({ source: 'wikicasa', id: 'd', url: 'd', title: 'Bilocale d', price: 600, advertiser: { company: true, name: 'Agenzia' } }, '2026-12-09T10:00:00.000Z');
     const app = createApp({ store, stateDir: dir });
     const all = await request(app).get('/api/listings?status=active');
-    assert.equal(all.body.length, 3);
+    assert.equal(all.body.length, 4);
     assert.equal(all.headers['x-private-count'], '2', 'privato + contatto ignoto (nel dubbio si mostra)');
     const only = await request(app).get('/api/listings?status=active&soloPrivati=1');
     assert.equal(only.body.length, 2);

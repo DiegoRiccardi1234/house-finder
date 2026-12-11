@@ -7,6 +7,9 @@ import { immobiliareCosts, mapResult, type ImmResult } from './immobiliare.js';
 
 export { immobiliareCosts };
 import { idealistaAdvertiser } from './idealista.js';
+import { bakecaId, readBakecaDetail } from './bakeca.js';
+import { readWikicasaDetail } from './wikicasa.js';
+import { readCasaDetail } from './casa.js';
 
 /**
  * Un annuncio solo, dal link che incolla l'utente (chiesto da Diego il 06/12: «ho trovato questi»).
@@ -19,10 +22,13 @@ import { idealistaAdvertiser } from './idealista.js';
  * - Immobiliare: `__NEXT_DATA__.props.pageProps.detailData.realEstate` (forma degli elenchi, più
  *   spese condominiali e disponibilità);
  * - Idealista: la pagina HTML, con gli stessi selettori del dettaglio delle scansioni.
+ * Dalla 1.16.0 anche Bakeca, Wikicasa e Casa.it, con i lettori della scheda delle scansioni.
  * Facebook no: serve la sessione di Diego e una prova dal vivo in sola lettura, non ancora fatta.
  */
 
-export type SinglePortal = 'subito' | 'immobiliare' | 'idealista';
+export type SinglePortal = 'subito' | 'immobiliare' | 'idealista' | 'bakeca' | 'wikicasa' | 'casa';
+
+const PORTALS_TEXT = 'Subito, Immobiliare, Idealista, Bakeca, Wikicasa e Casa.it';
 
 export interface ListingRef {
   source: SinglePortal;
@@ -56,10 +62,21 @@ export function identifyListingUrl(raw: string): ListingRef {
   } else if (host === 'idealista.it') {
     const id = path.match(/^\/immobile\/(\d+)/)?.[1];
     if (id) return { source: 'idealista', id, url: `https://www.idealista.it/immobile/${id}/` };
+  } else if (/^[a-z0-9-]+\.bakeca\.it$/.test(host)) {
+    const id = bakecaId(`https://${host}${path}`);
+    if (id) return { source: 'bakeca', id, url: `https://${host}${path.replace(/\/$/, '')}` };
+  } else if (host === 'wikicasa.it') {
+    const id = path.match(/^\/annuncio\/(\d+)/)?.[1];
+    if (id) return { source: 'wikicasa', id, url: `https://www.wikicasa.it/annuncio/${id}` };
+  } else if (host === 'casa.it') {
+    const id = path.match(/^\/immobili\/(\d+)/)?.[1];
+    if (id) return { source: 'casa', id, url: `https://www.casa.it/immobili/${id}/` };
   } else if (/(^|\.)facebook\.com$|^fb\.com$/.test(host)) {
-    throw new UnsupportedLinkError('i link Facebook non si possono ancora aggiungere: per ora Subito, Immobiliare e Idealista');
+    throw new UnsupportedLinkError(`i link Facebook non si possono ancora aggiungere: per ora ${PORTALS_TEXT}`);
+  } else if (/(^|\.)flatsearch\.it$/.test(host)) {
+    throw new UnsupportedLinkError('questo è un link di Flatsearch: apri l\'annuncio e incolla il link del portale (Bakeca, Idealista…)');
   } else {
-    throw new UnsupportedLinkError(`${host}: si possono aggiungere annunci di Subito, Immobiliare e Idealista`);
+    throw new UnsupportedLinkError(`${host}: si possono aggiungere annunci di ${PORTALS_TEXT}`);
   }
   throw new UnsupportedLinkError('questo link non porta a un annuncio (manca il numero dell\'annuncio)');
 }
@@ -194,5 +211,12 @@ async function readIdealista(ctx: BrowserContext, ref: ListingRef): Promise<List
 export async function fetchSingle(ctx: BrowserContext, ref: ListingRef): Promise<Listing> {
   if (ref.source === 'subito') return readSubito(ctx, ref);
   if (ref.source === 'immobiliare') return readImmobiliare(ctx, ref);
-  return readIdealista(ctx, ref);
+  if (ref.source === 'idealista') return readIdealista(ctx, ref);
+  const page = await ctx.newPage();
+  try {
+    const read = ref.source === 'bakeca' ? readBakecaDetail : ref.source === 'wikicasa' ? readWikicasaDetail : readCasaDetail;
+    return { ...(await read(page, ref.url)), id: ref.id };
+  } finally {
+    await page.close();
+  }
 }

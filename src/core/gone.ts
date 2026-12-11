@@ -12,19 +12,26 @@ import type { StoredListing } from './store.js';
  * | Subito      | HTTP 410                                               |                                    |
  * | Immobiliare | HTTP 404 o 403, «non è presente… o non è più disponibile» | a volte 403 con l'annuncio vivo  |
  * | Idealista   | HTTP 404, «questo annuncio non è più pubblicato»       |                                    |
+ * | Bakeca      | HTTP 410 (11/12)                                       | la pagina mostra annunci suggeriti |
+ * | Wikicasa    | HTTP 410 (11/12)                                       |                                    |
+ * | Casa.it     | HTTP 404, «Pagina non trovata» (11/12)                 | DataDome: un blocco è «non si sa»  |
  *
  * Nel dubbio (403, 5xx, timeout, testo diverso) non si decide niente: meglio un annuncio morto in
  * lista che uno vivo nascosto.
  */
 
 /** Solo dove la risposta è stata verificata. Facebook richiederebbe la sessione: escluso. */
-export const GONE_SOURCES = ['subito', 'immobiliare', 'idealista'] as const;
+export const GONE_SOURCES = ['subito', 'immobiliare', 'idealista', 'bakeca', 'wikicasa', 'casa'] as const;
 
 const GONE_TEXT: Record<string, RegExp | null> = {
   subito: null, // il 410 basta
   immobiliare: /non è presente sul nostro sito o non è più disponibile/i,
   idealista: /non è più pubblicato|non troviamo quello che stai cercando/i,
+  casa: /pagina non trovata|non è più disponibile|non è più online/i,
 };
+
+/** Portali dove il codice basta: 410 tolto, 200 vivo (verificati dal vivo). */
+const GONE_BY_STATUS = new Set(['subito', 'bakeca', 'wikicasa']);
 
 /**
  * Nessun tetto per scansione (dalla 1.10.4): con 20 controlli a giro e ~130 annunci in lista non
@@ -47,6 +54,7 @@ export const GONE_RECHECK_HOURS = 20;
 export const LISTING_SHOWN: Record<string, string> = {
   immobiliare: `(() => { const n = document.getElementById('__NEXT_DATA__'); return !!n && (n.textContent || '').includes('"realEstate"'); })()`,
   idealista: `!!document.querySelector('.comment, .details-property-feature-one, .main-info__title')`,
+  casa: `(() => { const n = document.getElementById('__NEXT_DATA__'); return !!n && (n.textContent || '').includes('"pdp"'); })()`,
 };
 
 /**
@@ -55,7 +63,7 @@ export const LISTING_SHOWN: Record<string, string> = {
  */
 export function goneFromResponse(source: string, status: number | null, text: string, shown = false): boolean | null {
   if (status == null) return null;
-  if (source === 'subito') return status === 410 ? true : status === 200 ? false : null;
+  if (GONE_BY_STATUS.has(source)) return status === 410 ? true : status === 200 ? false : null;
   const re = GONE_TEXT[source];
   if (!re) return null;
   // Il testo decide: Immobiliare risponde 404 o 403 alla stessa pagina «non più disponibile».

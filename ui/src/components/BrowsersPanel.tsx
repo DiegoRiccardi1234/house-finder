@@ -23,7 +23,7 @@ export function BrowsersPanel({ meta, onChanged }: { meta: Meta | null; onChange
         <div>
           <h3 className="text-base text-ink">Browser</h3>
           <p className="text-xs text-muted">
-            Servono a Subito, Immobiliare, Idealista e Facebook, che si leggono solo con un browser
+            Servono ai portali (Subito, Immobiliare, Idealista, Bakeca, Wikicasa, Casa.it) e a Facebook, che si leggono solo con un browser
             vero. Sono ~400 MB e non stanno nel pacchetto scaricabile: si prendono una volta sola.
           </p>
         </div>

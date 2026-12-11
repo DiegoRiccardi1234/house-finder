@@ -22,6 +22,9 @@ const LABELS: Record<ChannelId, string> = {
   subito: 'Subito',
   immobiliare: 'Immobiliare',
   idealista: 'Idealista',
+  bakeca: 'Bakeca',
+  wikicasa: 'Wikicasa',
+  casa: 'Casa.it',
   facebook: 'Facebook',
 };
 

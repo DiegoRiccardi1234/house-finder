@@ -70,6 +70,11 @@ export interface Listing {
   facts?: ListingFacts;
   /** In vendita (trovato da una ricerca di acquisto). Assente = affitto, come prima della 1.13.0. */
   contratto?: 'vendita';
+  /**
+   * Il telefono di chi pubblica, quando il portale lo scrive (Bakeca, Wikicasa, Casa.it; 1.16.0).
+   * Solo per la scheda (tasto «Copia»): non va all'AI.
+   */
+  phone?: string | null;
 }
 
 export interface ListingFacts {
@@ -88,6 +93,12 @@ export interface Source {
   buildUrl(p: SearchProfile): string;
   /** Apre le pagine di risultati (una sola senza `opts.maxPages`), vedi `sources/paging.ts`. */
   fetch(p: SearchProfile, ctx: BrowserContext, opts?: PageOptions): Promise<Listing[]>;
+  /**
+   * Come chiede «solo privati» (`SearchProfile.privati`): `filtro` = il portale li filtra davvero;
+   * `ordine` (default) = li mette in testa, ci si ferma alla prima agenzia; `no` = non sa farlo
+   * (Wikicasa, solo agenzie): la ricerca gemella non si fa.
+   */
+  privati?: 'filtro' | 'ordine' | 'no';
 }
 
 /**

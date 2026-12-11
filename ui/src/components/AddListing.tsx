@@ -47,7 +47,7 @@ export function AddListing({
     <form onSubmit={submit} className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-hair bg-surface-2 p-3">
       <Field
         label="Link dell'annuncio"
-        hint="Subito, Immobiliare o Idealista. Lo leggo come quelli trovati dalle scansioni: foto, voto, posizione e minuti."
+        hint="Subito, Immobiliare, Idealista, Bakeca, Wikicasa o Casa.it. Lo leggo come quelli trovati dalle scansioni: foto, voto, posizione e minuti."
         error={error ?? undefined}
       >
         {(a) => (

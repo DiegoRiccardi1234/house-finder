@@ -80,6 +80,11 @@ export interface StoredListing {
   cost?: MonthlyCost | null;
   /** Per le case in vendita: rata, costi d'acquisto, €/m² rispetto alla zona (`core/purchase.ts`), rifatti dalle regole. */
   purchase?: PurchaseInfo | null;
+  /**
+   * Affitti (1.16.0): €/m² della casa rispetto agli affitti vicini dell'archivio, come `purchase.perM2`
+   * per la vendita. Solo un'informazione per la scheda: non entra nel voto. Rifatto da `applyRules`.
+   */
+  perM2?: { own: number; zona: number; confronti: number; diffPct: number } | null;
   /** Il primo prezzo visto, se poi è cambiato: per i ribassi (soprattutto di chi vende). */
   firstPrice?: number;
   /** Le foto del portale copiate tutte per la scheda (`copyGalleries`): firma di quelle copiate. */
@@ -270,8 +275,17 @@ export class ListingStore {
     if (prev?.outsideKm) rec.outsideKm = prev.outsideKm;
     if (prev?.cost) rec.cost = prev.cost;
     if (prev?.purchase) rec.purchase = prev.purchase;
+    if (prev?.perM2) rec.perM2 = prev.perM2;
     const was = prev?.firstPrice ?? prev?.listing.price;
     if (was != null && rec.listing.price != null && was !== rec.listing.price) rec.firstPrice = was;
+    // Prezzo sceso (1.16.0, idea presa da Flatsearch): il voto aveva letto il prezzo di prima e si rifà
+    // una volta. Anche per quelle scartate dal voto (`revotable`): più economica può passare il minimo.
+    // Il prezzo che sale no: la casa resta dov'è, il voto non migliora.
+    const dropped = prev?.listing.price != null && rec.listing.price != null && rec.listing.price < prev.listing.price;
+    if (dropped && prev?.ai && !patch.ai) {
+      if (prev.status !== 'dismissed') rec.textChanged = true;
+      else if (prev.auto?.rule === 'voto' && !prev.manualAt) rec.criteriaChanged = true;
+    }
     if (prev?.transit) rec.transit = prev.transit;
     if (prev?.transitNone) rec.transitNone = prev.transitNone;
     if (prev?.gallery) rec.gallery = prev.gallery;

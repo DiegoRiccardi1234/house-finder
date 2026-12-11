@@ -67,7 +67,7 @@ export function mergeProposal(current: Profile, proposal: z.infer<typeof Profile
 }
 
 export const ScanProposalSchema = z.object({
-  channels: z.array(z.enum(['email', 'subito', 'immobiliare', 'idealista', 'facebook'])).min(1).max(5)
+  channels: z.array(z.enum(['email', 'subito', 'immobiliare', 'idealista', 'bakeca', 'wikicasa', 'casa', 'facebook'])).min(1).max(8)
     .refine((items) => new Set(items).size === items.length),
 }).strict();
 const RequestId = z.string().min(1).max(128).regex(/^[a-zA-Z0-9_.:-]+$/);

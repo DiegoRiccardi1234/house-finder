@@ -1,7 +1,7 @@
 // DTO scritti a mano che rispecchiano i tipi backend (src/core/store.ts, types.ts).
 // Tenuti minimi: se il backend cambia forma, aggiornare qui.
 
-export type ChannelId = 'email' | 'subito' | 'immobiliare' | 'idealista' | 'facebook';
+export type ChannelId = 'email' | 'subito' | 'immobiliare' | 'idealista' | 'bakeca' | 'wikicasa' | 'casa' | 'facebook';
 export type ListingStatus = 'new' | 'favorite' | 'dismissed' | 'contacted';
 
 export interface Listing {
@@ -21,6 +21,8 @@ export interface Listing {
   contratto?: 'vendita';
   /** Quando è stato pubblicato, se la fonte lo dice (post dei gruppi Facebook). ISO. */
   postedAt?: string | null;
+  /** Il telefono di chi pubblica, se il portale lo scrive (Bakeca, Wikicasa, Casa.it). */
+  phone?: string | null;
 }
 
 export interface AiScore {
@@ -122,6 +124,8 @@ export interface StoredListing {
   /** Il conto al mese col budget tutto compreso. */
   cost?: MonthlyCost | null;
   purchase?: PurchaseInfo | null;
+  /** Affitti: €/m² contro gli affitti vicini dell'archivio (solo informazione, non entra nel voto). */
+  perM2?: { own: number; zona: number; confronti: number; diffPct: number } | null;
   /** Mai aperta sul portale: la scheda la segna «nuova» (calcolato dal server in lettura). */
   fresh?: boolean;
   /** Fra `photos`, le copie delle planimetrie. */

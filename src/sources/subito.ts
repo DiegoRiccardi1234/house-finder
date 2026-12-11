@@ -147,6 +147,7 @@ export function parseNextData(data: SubitoNextData | null): Listing[] {
 
 export const subito: Source & { pageUrl(p: SearchProfile, n: number): string } = {
   name: 'subito',
+  privati: 'filtro', // `advt=0`, verificato il 09/12
 
   buildUrl(p) {
     // `cityPath` solleva se la città non è nell'elenco: prima qui nasceva

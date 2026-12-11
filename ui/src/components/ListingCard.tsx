@@ -184,6 +184,9 @@ const CHANNEL_LABEL: Record<string, string> = {
   immobiliare: 'Immobiliare',
   subito: 'Subito',
   idealista: 'Idealista',
+  bakeca: 'Bakeca',
+  wikicasa: 'Wikicasa',
+  casa: 'Casa.it',
   facebook: 'Facebook',
   'fb-group': 'FB gruppo',
   'fb-marketplace': 'FB market',
@@ -191,7 +194,8 @@ const CHANNEL_LABEL: Record<string, string> = {
 
 /**
  * Un colore per fonte, per riconoscerla a colpo d'occhio sulla foto (Diego, 10/12): Facebook blu,
- * Subito arancio, Idealista giallo, Immobiliare magenta (il blu è già di Facebook). Pieni e fissi,
+ * Subito arancio, Idealista giallo, Immobiliare magenta (il blu è già di Facebook); dalla 1.16.0
+ * Bakeca verde, Wikicasa viola, Casa.it rosso scuro. Pieni e fissi,
  * non del tema: stanno sopra una foto, chiara o scura. Testo ≥ 5:1 su ognuno.
  */
 const FB_COLOR = { bg: '#1565d8', fg: '#ffffff' };
@@ -202,12 +206,16 @@ const CHANNEL_COLOR: Record<string, { bg: string; fg: string }> = {
   subito: { bg: '#f08a24', fg: '#2a1400' },
   idealista: { bg: '#f2e66b', fg: '#383000' },
   immobiliare: { bg: '#c2185b', fg: '#ffffff' },
+  bakeca: { bg: '#2e7d32', fg: '#ffffff' },
+  wikicasa: { bg: '#6a1b9a', fg: '#ffffff' },
+  casa: { bg: '#b71c1c', fg: '#ffffff' },
 };
 
 /** Un doppione su un portale si chiama col portale («Idealista»); un ripost FB resta «post 2, 3…». */
 function portalOf(url: string): string | undefined {
   const host = (() => { try { return new URL(url).hostname; } catch { return ''; } })();
-  return ['immobiliare', 'subito', 'idealista'].find((p) => host.includes(`${p}.it`));
+  // Host esatto: «wikicasa.it» contiene «casa.it».
+  return ['immobiliare', 'subito', 'idealista', 'bakeca', 'wikicasa', 'casa'].find((p) => new RegExp(`(^|\\.)${p}\\.it$`).test(host));
 }
 
 /** «Immobiliare», o «Immobiliare 2» se lo stesso portale ha più copie (prima: «Immobiliare, Immobiliare»). */
@@ -225,6 +233,52 @@ const STATUS_ACTIONS:{ status: ListingStatus; label: string; on: string }[] = [
 ];
 
 const eur = (n: number): string => n.toLocaleString('it-IT');
+
+/** «3408547008» → «340 854 7008»; i fissi restano come sono. */
+const phoneLabel = (p: string): string => {
+  const d = p.replace(/\D/g, '');
+  return /^3\d{9}$/.test(d) ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : p;
+};
+
+/** Il telefono scritto dal portale (1.16.0), da copiare. L'AI non lo vede. */
+function PhoneLine({ phone }: { phone: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard?.writeText(phone.replace(/\s+/g, '')).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
+  };
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-sm tabular-nums text-ink-soft">
+      <a href={`tel:${phone.replace(/\s+/g, '')}`} className="underline-offset-2 hover:underline">Tel. {phoneLabel(phone)}</a>
+      <button type="button" onClick={copy} className="text-xs text-accent underline-offset-2 hover:underline" aria-live="polite">
+        {copied ? 'Copiato' : 'Copia'}
+      </button>
+    </p>
+  );
+}
+
+/** Affitti (1.16.0): €/m² contro la zona e prezzo ribassato, come già per la vendita. */
+function RentBadges({ rec }: { rec: StoredListing }) {
+  const price = rec.listing.price;
+  const drop = rec.firstPrice != null && price != null && price < rec.firstPrice ? rec.firstPrice - price : 0;
+  const p = rec.perM2;
+  if (!p && !drop) return null;
+  const num = (n: number) => n.toLocaleString('it-IT', { maximumFractionDigits: 1 });
+  return (
+    <div className="flex flex-wrap gap-1.5 text-sm tabular-nums">
+      {p && (
+        <span title={`Mediana di ${p.confronti} affitti vicini nell'archivio: ${num(p.zona)} €/m² (prezzi chiesti)`}>
+          <Badge tone={p.diffPct <= -5 ? 'ok' : p.diffPct >= 10 ? 'warn' : 'neutral'}>
+            {num(p.own)} €/m² · {p.diffPct > 0 ? '+' : ''}{p.diffPct}% sulla zona
+          </Badge>
+        </span>
+      )}
+      {drop > 0 && <Badge tone="ok">ribassata di {eur(drop)} € (era {eur(rec.firstPrice!)} €)</Badge>}
+    </div>
+  );
+}
 
 /** I conti di chi compra: rata e contanti in vista, il dettaglio a richiesta. Tutto stimato. */
 function PurchaseBox({ rec }: { rec: StoredListing }) {
@@ -523,6 +577,8 @@ export function ListingCard({
 
         <p className="text-sm tabular-nums text-muted">{meta(rec)}</p>
         {rec.purchase && <PurchaseBox rec={rec} />}
+        {!rec.purchase && <RentBadges rec={rec} />}
+        {rec.listing.phone && <PhoneLine phone={rec.listing.phone} />}
         {rec.cost && (
           <p className="text-sm tabular-nums text-ink-soft">
             {costLine(rec.cost)}

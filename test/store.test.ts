@@ -308,3 +308,21 @@ test('lock di processo morto recuperabile; lock malformato conservato', async ()
     assert.equal(await readFile(path + '.lock', 'utf8'), '{}');
   } finally { await rm(path + '.lock', { force: true }); }
 });
+
+test('upsert (1.16.0): prezzo sceso → voto da rifare una volta; salito no; scartata dal voto → criteri nuovi', async () => {
+  const s = await ListingStore.load(tmpPath());
+  const ai = { score: 55, verdict: 'ok', pros: [], cons: [], worthVisit: true };
+  s.upsert(listing({ price: 650 }), '2026-12-09T10:00:00.000Z', { ai });
+  const down = s.upsert(listing({ price: 600 }), '2026-12-10T10:00:00.000Z');
+  assert.equal(down.textChanged, true);
+  assert.equal(down.firstPrice, 650);
+  s.upsert(down.listing, '2026-12-10T10:05:00.000Z', { ai }); // rivotata
+  assert.equal(s.upsert(listing({ price: 620 }), '2026-12-11T10:00:00.000Z').textChanged, undefined, 'salito: niente');
+  // Scartata dal voto (non a mano): un prezzo più basso la rimette in coda per il voto.
+  const r = s.get(down.key)!;
+  r.status = 'dismissed';
+  r.auto = { rule: 'voto', reason: 'voto 30', at: '2026-12-11T10:00:00.000Z' };
+  const again = s.upsert(listing({ price: 580 }), '2026-12-11T11:00:00.000Z');
+  assert.equal(again.textChanged, undefined);
+  assert.equal(again.criteriaChanged, true);
+});

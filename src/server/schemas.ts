@@ -44,5 +44,5 @@ export const StatusSchema = z.enum(['new', 'favorite', 'dismissed', 'contacted']
 /** Motivo facoltativo di uno scarto a mano (1.12.0). */
 export const ReasonSchema = z.string().max(300).optional().nullable();
 export const RunBodySchema = z.object({
-  channels: z.array(z.enum(['email', 'subito', 'immobiliare', 'idealista', 'facebook'])).min(1),
+  channels: z.array(z.enum(['email', 'subito', 'immobiliare', 'idealista', 'bakeca', 'wikicasa', 'casa', 'facebook'])).min(1),
 });

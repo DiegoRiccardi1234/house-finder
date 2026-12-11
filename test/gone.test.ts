@@ -17,6 +17,16 @@ test('goneFromResponse: solo le risposte verificate il 02/12 dicono «tolto»', 
   assert.equal(goneFromResponse('fb-group', 404, 'x'), null);
 });
 
+test('goneFromResponse (1.16.0): Bakeca e Wikicasa col codice 410, Casa.it col 404 «Pagina non trovata»', () => {
+  assert.equal(goneFromResponse('bakeca', 410, 'Annunci simili'), true);
+  assert.equal(goneFromResponse('bakeca', 200, ''), false);
+  assert.equal(goneFromResponse('wikicasa', 410, ''), true);
+  assert.equal(goneFromResponse('wikicasa', 403, ''), null);
+  assert.equal(goneFromResponse('casa', 404, 'Pagina non trovata'), true);
+  assert.equal(goneFromResponse('casa', 403, 'datadome'), null);
+  assert.equal(goneFromResponse('casa', 403, 'x', true), false);
+});
+
 test('goneFromResponse: 403 con l\'annuncio mostrato = vivo (prima pagina di una sessione Immobiliare, 09/12)', () => {
   assert.equal(goneFromResponse('immobiliare', 403, 'Bilocale via Giuseppe Piazzi 16', true), false);
   assert.equal(goneFromResponse('idealista', 403, 'Bilocale', true), false);

@@ -20,6 +20,10 @@ import { haversineKm } from './geo.js';
 import { readImmobiliareDetail } from '../sources/immobiliare.js';
 import { GoneError } from '../sources/page-utils.js';
 import { applyIdealistaMedia, fetchDetail as fetchIdealistaDetail } from '../sources/idealista.js';
+import { applyBakecaDetail, readBakecaDetail } from '../sources/bakeca.js';
+import { closeBrowserImages } from './browser-images.js';
+import { applyWikicasaDetail, readWikicasaDetail } from '../sources/wikicasa.js';
+import { applyCasaDetail, readCasaDetail } from '../sources/casa.js';
 
 /**
  * Pipeline importabile: raccoglie annunci dai canali, li de-duplica, li valuta con l'AI e
@@ -29,10 +33,10 @@ import { applyIdealistaMedia, fetchDetail as fetchIdealistaDetail } from '../sou
  */
 
 export type LogFn = (msg: string) => void;
-export type ChannelId = 'email' | 'subito' | 'immobiliare' | 'idealista' | 'facebook';
+export type ChannelId = 'email' | 'subito' | 'immobiliare' | 'idealista' | 'bakeca' | 'wikicasa' | 'casa' | 'facebook';
 export type RunOutcome = 'succeeded' | 'partial' | 'failed';
 
-const SCRAPER_CHANNELS: ChannelId[] = ['subito', 'immobiliare', 'idealista'];
+const SCRAPER_CHANNELS: ChannelId[] = ['subito', 'immobiliare', 'idealista', 'bakeca', 'wikicasa', 'casa'];
 
 export interface RunOptions {
   store: ListingStore;
@@ -733,6 +737,7 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
         const variants = fullProfile.cercaPrivati ? [profile, { ...profile, privati: true }] : [profile];
         for (const source of active) for (const variant of variants) {
           if (stopRequested(opts)) break;
+          if (variant.privati && source.privati === 'no') continue; // il portale non sa cercare solo privati
           const ch = source.name as ChannelId;
           const label = variant.privati ? `${profile.id} (solo privati)` : profile.id;
           try {
@@ -746,8 +751,8 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
               signal: opts.signal,
               isKnown: (l) => !opts.store.isNew(l),
               stopOnKnown: plan.stopOnKnown,
-              // Subito filtra davvero; gli altri mettono i privati in testa: alla prima agenzia si smette.
-              ...(variant.privati && source.name !== 'subito' ? { stopWhen: (l: Listing) => l.advertiser?.company === true } : {}),
+              // Subito, Bakeca e Casa.it filtrano davvero; gli altri mettono i privati in testa: alla prima agenzia si smette.
+              ...(variant.privati && (source.privati ?? 'ordine') === 'ordine' ? { stopWhen: (l: Listing) => l.advertiser?.company === true } : {}),
               wantsDetail: (l) => (search.contratto === 'vendita' ? (l.contratto = 'vendita') : true) && opts.store.isNew(l) && matches(l, search)
                 && !checkRules(provisionalRecord(l, dedupKey(l), ch, undefined, profile.city), fullProfile, paidNames),
               report: (r) => {
@@ -834,6 +839,27 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
           return true;
         }, async () => { await renewCtx(); });
       }
+      // Bakeca, Wikicasa e Casa.it (1.16.0): stessa lettura, una pagina riusata e rinnovata se il portale blocca.
+      const detailReaders = [
+        ['bakeca', readBakecaDetail, applyBakecaDetail],
+        ['wikicasa', readWikicasaDetail, applyWikicasaDetail],
+        ['casa', readCasaDetail, applyCasaDetail],
+      ] as const;
+      for (const [src, read, apply] of detailReaders) {
+        if (!active.some((s) => s.name === src) || stopRequested(opts)) continue;
+        let page = await ctx.newPage();
+        try {
+          await readAll(src, async (r) => {
+            apply(r.listing, await read(page, r.listing.url));
+            return true;
+          }, async () => {
+            await renewCtx();
+            page = await ctx.newPage();
+          });
+        } finally {
+          await page.close().catch(() => {});
+        }
+      }
       // Gli annunci visibili che questa ricerca non ha più trovato: tolti o solo scivolati giù?
       // Solo per i portali che hanno risposto, altrimenti «non trovato» non vuol dire niente.
       // Scansione fermata: le ricerche non lette a fondo non dicono niente su cosa manca.
@@ -894,7 +920,7 @@ export function forAi(l: Listing, vision?: string | null, walk?: WalkInfo | null
 /** Con una copia doppione: il testo proprio si accorcia a tanto, la copia prende il resto di `DESC_MAX` (almeno `COPY_MIN`). */
 const OWN_MAX_WITH_COPIES = 1600;
 const COPY_MIN = 600;
-const SOURCE_NAME: Record<string, string> = { subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista' };
+const SOURCE_NAME: Record<string, string> = { subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista', bakeca: 'Bakeca', wikicasa: 'Wikicasa', casa: 'Casa.it' };
 const sourceName = (s: string): string => SOURCE_NAME[s] ?? s;
 const isFbSource = (s: string): boolean => s === 'fb-group' || s === 'fb-marketplace';
 
@@ -1551,6 +1577,8 @@ async function executePipeline(channels: ChannelId[], opts: RunOptions): Promise
     const checkpoint = opts.store.checkpoint();
     if (await copyGalleries(opts.store, log, opts.signal)) await save('foto in scheda', [], checkpoint);
   }
+
+  await closeBrowserImages(); // il browser delle foto di Bakeca, se si è aperto: non aspetta l'inattività
 
   // Le miniature degli annunci potati resterebbero su disco per sempre. Best-effort: una pulizia
   // fallita non è mai un buon motivo per far fallire un run.

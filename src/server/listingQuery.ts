@@ -144,7 +144,9 @@ export function queryListings(all: StoredListing[], q: Query, profile: Profile, 
     else if (status && r.status !== status) return false;
     if (minScore > 0 && (r.ai == null || r.ai.score < minScore)) return false;
     if (arredato && r.fields?.arredato !== arredato) return false;
-    if (soloPrivati && (r.fields?.contatto === 'agenzia' || r.fields?.contatto === 'servizio')) return false;
+    // Senza voto (AI non ancora passata) decide chi pubblica secondo il portale.
+    const contatto = r.fields?.contatto ?? (r.listing.advertiser ? (r.listing.advertiser.company ? 'agenzia' : 'privato') : null);
+    if (soloPrivati && (contatto === 'agenzia' || contatto === 'servizio')) return false;
     if (soloNuove && !r.fresh) return false;
     if (soloViste && !opened?.has(r.listing.url)) return false;
     if (contratto === 'vendita' && r.listing.contratto !== 'vendita') return false;

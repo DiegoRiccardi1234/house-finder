@@ -85,19 +85,25 @@ export const ZONE_RADIUS_KM = 0.6;
 export const ZONE_MIN_COMPARABLES = 8;
 
 /**
- * €/m² della casa rispetto alle case in vendita vicine dell'archivio (prezzi chiesti, non di vendita).
+ * €/m² della casa rispetto alle case vicine dell'archivio (prezzi chiesti, non di vendita).
  * `null` con meno di `ZONE_MIN_COMPARABLES` confronti: una mediana su tre case dice poco.
+ * `decimals`: gli affitti stanno fra 8 e 20 €/m², e 12 contro 13 è già l'8%: lì un decimale (1.16.0).
  */
 export function pricePerSqmVsZone(
   own: { prezzo: number; m2: number },
   nearby: Array<{ prezzo: number; m2: number }>,
+  decimals = 0,
 ): { own: number; zona: number; confronti: number; diffPct: number } | null {
   if (!(own.m2 > 0) || !(own.prezzo > 0)) return null;
   const per = nearby.filter((c) => c.m2 > 0 && c.prezzo > 0).map((c) => c.prezzo / c.m2);
   if (per.length < ZONE_MIN_COMPARABLES) return null;
-  const zona = median(per)!;
+  // Senza arrotondare: `median` dà euro interi, e sugli affitti (10-20 €/m²) l'arrotondamento pesa.
+  const sorted = [...per].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const zona = sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
   const mine = own.prezzo / own.m2;
-  return { own: Math.round(mine), zona: Math.round(zona), confronti: per.length, diffPct: Math.round(((mine - zona) / zona) * 100) };
+  const round = (x: number) => Math.round(x * 10 ** decimals) / 10 ** decimals;
+  return { own: round(mine), zona: round(zona), confronti: per.length, diffPct: Math.round(((mine - zona) / zona) * 100) };
 }
 
 /** I conti di una casa in vendita, sulla scheda. Rifatti da `applyRules` a ogni giro. */

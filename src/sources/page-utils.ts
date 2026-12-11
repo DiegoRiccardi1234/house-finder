@@ -1,9 +1,51 @@
 import type { Page, Response } from 'playwright';
 import { goneFromResponse } from '../core/gone.js';
 
+/**
+ * La pagina di verifica di Cloudflare («Ci siamo quasi…», «Esecuzione della verifica di sicurezza»,
+ * «Just a moment…»). In un browser vero si risolve da sola in pochi secondi e porta alla pagina
+ * chiesta: visto l'11/12 su Wikicasa e Bakeca (che durante la verifica risponde 429, titolo
+ * «Verifica»). Leggerla subito vuol dire scambiarla per un blocco o per «pagina senza dati».
+ */
+const CHALLENGE_TITLE = /^\s*(ci siamo quasi|just a moment|un momento|verifica|attention required)/i;
+
+/** Basta il titolo: tutte le verifiche viste lo hanno così, e non serve leggere la pagina. */
+export async function isChallenge(page: Page): Promise<boolean> {
+  try {
+    return CHALLENGE_TITLE.test(await page.title());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Se la pagina è una verifica, aspetta (fino a `ms`) che il browser la risolva e ritorna la
+ * risposta della pagina vera che arriva dopo; altrimenti `res` com'era. Una verifica che non si
+ * risolve resta sulla pagina: la riconosce `assertNotBlocked`.
+ */
+export async function waitChallenge(page: Page, res: Response | null, ms = 25_000): Promise<Response | null> {
+  if (!(await isChallenge(page))) return res;
+  let last = res;
+  const onResponse = (r: Response) => {
+    if (r.frame() === page.mainFrame() && r.request().isNavigationRequest()) last = r;
+  };
+  page.on('response', onResponse);
+  try {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await page.waitForTimeout(1000);
+      if (!(await isChallenge(page))) break;
+    }
+    await page.waitForLoadState('domcontentloaded').catch(() => {});
+  } finally {
+    page.off('response', onResponse);
+  }
+  return last;
+}
+
 /** Naviga in modo tollerante e prova a chiudere i banner cookie. */
 export async function gotoResilient(page: Page, url: string): Promise<Response | null> {
-  const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+  const res = await waitChallenge(page, await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45_000 }));
 
   // Banner cookie: click best-effort, non blocca se non c'è.
   for (const label of ['Accetta tutto', 'Accetta', 'Accetto', 'Consenti', 'Accept', 'OK']) {

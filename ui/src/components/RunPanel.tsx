@@ -51,6 +51,8 @@ export function RunPanel({
     });
 
   const usable = [...scelti].filter((id) => channels.find((c) => c.id === id)?.available);
+  // «Solo portali» (1.16.0): tutto quello che è pronto tranne Facebook, il pezzo lungo della scansione.
+  const portals = channels.filter((c) => c.available && c.id !== 'facebook').map((c) => c.id);
   const nessunoPronto = channels.length > 0 && channels.every((c) => !c.available);
 
   return (
@@ -60,8 +62,8 @@ export function RunPanel({
         <div className="flex flex-col gap-2 p-4">
           {/* Prima del pulsante, non dopo: è quello che sta per succedere sullo schermo. */}
           <p className="text-xs text-faint">
-            Subito, Immobiliare, Idealista e Facebook si leggono aprendo una finestra del browser
-            sul computer, per un paio di minuti. Il canale email no.
+            I portali e Facebook si leggono aprendo una finestra del browser sul computer, per
+            qualche minuto. Il canale email no.
           </p>
 
           {channels.map((c) => (
@@ -95,6 +97,20 @@ export function RunPanel({
           >
             {running ? 'Scansione in corso' : 'Cerca adesso'}
           </Button>
+
+          {!running && portals.length > 0 && portals.length < channels.filter((c) => c.available).length && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => start(portals)}
+                disabled={!meta?.profileConfigured || !synchronized}
+                className="w-full"
+              >
+                Solo portali
+              </Button>
+              <p className="text-xs text-faint">Senza Facebook si fa prima: per vedere subito un annuncio appena uscito.</p>
+            </>
+          )}
 
           {/* Fino alla 1.10.2 una scansione si fermava solo chiudendo l'app, anche a metà salvataggio. */}
           {running && (

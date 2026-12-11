@@ -15,7 +15,15 @@ test('identifyListingUrl: i tre portali con lo stesso id delle scansioni, gli al
   });
   assert.deepEqual(identifyListingUrl('https://www.immobiliare.it/annunci/134912951/'), { source: 'immobiliare', id: '134912951', url: 'https://www.immobiliare.it/annunci/134912951/' });
   assert.throws(() => identifyListingUrl('https://www.facebook.com/groups/1/posts/2/'), /Facebook/);
-  assert.throws(() => identifyListingUrl('https://www.casa.it/immobili/1/'), /casa\.it: si possono aggiungere/);
+  // 1.16.0: Bakeca, Wikicasa e Casa.it, con l'id delle scansioni; Flatsearch no, con la via da seguire.
+  assert.deepEqual(identifyListingUrl('https://torino.bakeca.it/dettaglio/offro-casa/bilocale-arredato-in-affitto-transitorio-a-studenti-o-trasfertisti-corso-unione-767a301377730?from-premium'), {
+    source: 'bakeca', id: '767a301377730', url: 'https://torino.bakeca.it/dettaglio/offro-casa/bilocale-arredato-in-affitto-transitorio-a-studenti-o-trasfertisti-corso-unione-767a301377730',
+  });
+  assert.deepEqual(identifyListingUrl('https://www.wikicasa.it/annuncio/31556082'), { source: 'wikicasa', id: '31556082', url: 'https://www.wikicasa.it/annuncio/31556082' });
+  assert.deepEqual(identifyListingUrl('https://www.casa.it/immobili/55427275/?x=1'), { source: 'casa', id: '55427275', url: 'https://www.casa.it/immobili/55427275/' });
+  assert.throws(() => identifyListingUrl('https://www.wikicasa.it/affitto-case/torino/'), /non porta a un annuncio/);
+  assert.throws(() => identifyListingUrl('https://flatsearch.it/annuncio/123'), /Flatsearch/);
+  assert.throws(() => identifyListingUrl('https://www.tecnocasa.it/annuncio/1'), /tecnocasa\.it: si possono aggiungere/);
   assert.throws(() => identifyListingUrl('https://www.idealista.it/affitto-case/torino-torino/'), /non porta a un annuncio/);
   assert.throws(() => identifyListingUrl('ciao'), UnsupportedLinkError);
 });

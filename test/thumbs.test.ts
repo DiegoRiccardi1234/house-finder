@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
 import { normalizeImageUrl, isAllowedImageHost } from '../src/core/img-fetch.js';
+import { needsBrowser } from '../src/core/browser-images.js';
 
 // THUMBS_DIR viene letto all'import del modulo: va impostato PRIMA di caricarlo.
 const DIR = mkdtempSync(join(tmpdir(), 'hf-thumbs-'));
@@ -12,6 +13,7 @@ process.env.THUMBS_DIR = DIR;
 const {
   cacheKey,
   cacheThumb,
+  sniffImageType,
   cacheThumbs,
   isCachedThumb,
   thumbFilePath,
@@ -63,6 +65,34 @@ test('normalizeImageUrl: il `?rule=` di Subito è obbligatorio, altrove non si t
   assert.equal(normalizeImageUrl(`${SUBITO}?rule=custom`), `${SUBITO}?rule=custom`);
   assert.equal(normalizeImageUrl(FB_A), FB_A);
   assert.equal(normalizeImageUrl('non-un-url'), 'non-un-url');
+});
+
+test('1.16.0: CDN dei portali nuovi ammesse; Bakeca solo da browser; formato dai primi byte', () => {
+  assert.ok(isAllowedImageHost('static.bakeca.it'));
+  assert.ok(isAllowedImageHost('images.wk-cdn.it'));
+  assert.ok(isAllowedImageHost('images-1.casa.it'));
+  assert.ok(!isAllowedImageHost('bakeca.it.evil.com'));
+  assert.ok(needsBrowser('static.bakeca.it'));
+  assert.ok(!needsBrowser('images.wk-cdn.it'));
+  assert.equal(sniffImageType(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10])), 'image/jpeg');
+  assert.equal(sniffImageType(Buffer.from('RIFF\0\0\0\0WEBPVP8 ')), 'image/webp');
+  assert.equal(sniffImageType(Buffer.from('\0\0\0\x20ftypavif')), 'image/avif');
+  assert.equal(sniffImageType(Buffer.from('<!DOCTYPE html>')), null);
+});
+
+test('cacheThumb: foto Wikicasa in octet-stream salvata come JPEG; HTML con octet-stream no', async () => {
+  const real = globalThis.fetch;
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  let body: Buffer = jpeg;
+  globalThis.fetch = (async () => new Response(new Uint8Array(body), { status: 200, headers: { 'content-type': 'application/octet-stream' } })) as typeof fetch;
+  try {
+    const p = await cacheThumb('https://images.wk-cdn.it/abc123//original');
+    assert.match(p ?? '', /\.jpg$/);
+    body = Buffer.from('<html>errore</html>');
+    assert.equal(await cacheThumb('https://images.wk-cdn.it/def456//original'), null);
+  } finally {
+    globalThis.fetch = real;
+  }
 });
 
 test('isAllowedImageHost: solo le CDN dei portali', () => {

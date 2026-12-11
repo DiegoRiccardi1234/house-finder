@@ -18,6 +18,10 @@ export const IMG_HOST_SUFFIXES = [
   '.idealista.it',
   '.im-cdn.it',
   '.immobiliare.it',
+  // 1.16.0: Bakeca (static.bakeca.it, solo da browser: vedi `browser-images.ts`), Wikicasa, Casa.it.
+  '.bakeca.it',
+  '.wk-cdn.it',
+  '.casa.it',
 ];
 
 export function isAllowedImageHost(host: string): boolean {
@@ -28,6 +32,9 @@ export function imgRefererFor(host: string): string {
   if (host.endsWith('.fbcdn.net')) return 'https://www.facebook.com/';
   if (host.includes('sbito') || host.endsWith('.subito.it')) return 'https://www.subito.it/';
   if (host.endsWith('.idealista.it')) return 'https://www.idealista.it/';
+  if (host.endsWith('.bakeca.it')) return 'https://www.bakeca.it/';
+  if (host.endsWith('.wk-cdn.it')) return 'https://www.wikicasa.it/';
+  if (host.endsWith('.casa.it')) return 'https://www.casa.it/';
   return 'https://www.immobiliare.it/';
 }
 

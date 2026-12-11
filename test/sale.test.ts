@@ -91,6 +91,20 @@ test('vendita: €/m² rispetto alle vendite vicine e affitto equivalente', () =
   assert.deepEqual(own.purchase!.affittoZona, { mensile: 500, confronti: 8 });
 });
 
+test('affitto (1.16.0): €/m² rispetto agli affitti vicini, con un decimale, senza contare sé stessa', () => {
+  const geo = { lat: 45.05, lng: 7.65, precision: 'address' as const, source: 'portal' as const };
+  const affitti = Array.from({ length: 8 }, (_, i) => rec({ price: 500 + i * 10, contratto: undefined }, { m2: 50 }, { geo }));
+  const own = rec({ price: 650, contratto: undefined }, { m2: 50 }, { geo: { ...geo, lat: 45.051 } });
+  applyRules([own, ...affitti], rent, NOW);
+  // Mediana di 10,0…11,4 €/m² = 10,7; la casa 13 €/m², +21%.
+  assert.deepEqual(own.perM2, { own: 13, zona: 10.7, confronti: 8, diffPct: 21 });
+  assert.equal(own.purchase, undefined);
+  // Con sette confronti (sé stessa esclusa) non si dice niente.
+  const few = rec({ price: 650, contratto: undefined }, { m2: 50 }, { geo });
+  applyRules([few, ...affitti.slice(0, 7)], rent, NOW);
+  assert.equal(few.perM2, undefined);
+});
+
 test('indirizzi di vendita dei portali, chiave di profondità separata', () => {
   assert.equal(cityPath('torino', 'subito', 'vendita'), 'annunci-piemonte/vendita/appartamenti/torino/torino/');
   assert.equal(cityPath('torino', 'immobiliare', 'vendita'), 'vendita-case/torino/');

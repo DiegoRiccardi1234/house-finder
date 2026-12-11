@@ -4,7 +4,7 @@ import { DEFAULT_ASK_THRESHOLD } from '../config/profile.js';
 import { citySlugOf, labelOf } from '../config/cities.js';
 import { AREA_NEAR_KM, AREA_NEAR_PENALTY, insidePolygon, kmOutsidePolygon, preciseEnough, STREET_MARGIN_KM, ZONE_FAR_KM } from './geo.js';
 import { speseFromDesc, budgetLimits, monthlyCost, speseMensili } from './budget.js';
-import { nearbyOf, purchaseInfo, type Comparable } from './purchase.js';
+import { nearbyOf, pricePerSqmVsZone, purchaseInfo, type Comparable } from './purchase.js';
 import { haversineKm } from './geo.js';
 import { MUTUO } from '../config/profile.js';
 import { transitKey, savesOutsideArea } from './transit.js';
@@ -421,7 +421,7 @@ const priceOf = (rec: StoredListing): number | null => rec.fields?.prezzo ?? rec
 const samePrice = (a: number | null, b: number | null) => a == null || b == null || Math.abs(a - b) <= 0.1 * Math.max(a, b);
 
 const SOURCE_LABEL: Record<string, string> = {
-  subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista', 'fb-group': 'Facebook', 'fb-marketplace': 'Marketplace', email: 'email',
+  subito: 'Subito', immobiliare: 'Immobiliare', idealista: 'Idealista', bakeca: 'Bakeca', wikicasa: 'Wikicasa', casa: 'Casa.it', 'fb-group': 'Facebook', 'fb-marketplace': 'Marketplace', email: 'email',
 };
 const sourceLabel = (s: string): string => SOURCE_LABEL[s] ?? s;
 
@@ -478,6 +478,15 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
     const rent = p.budget && !sale ? rentOf(rec) : null;
     if (rent != null) rec.cost = monthlyCost(rent, speseOf(rec), p.budget!);
     else delete rec.cost;
+    // Affitti: €/m² contro gli affitti vicini (1.16.0). Solo per la scheda, il voto non lo legge.
+    const canone = sale ? null : rentOf(rec);
+    const m2 = rec.fields?.m2 ?? rec.listing.sizeSqm ?? null;
+    const here = rec.geo && preciseEnough(rec.geo) ? rec.geo : null;
+    const perM2 = canone && m2 && here
+      ? pricePerSqmVsZone({ prezzo: canone, m2 }, nearbyOf(here, comparables, false, haversineKm).filter((c) => !(c.lat === here.lat && c.lng === here.lng && c.prezzo === canone)), 1)
+      : null;
+    if (perM2) rec.perM2 = perM2;
+    else delete rec.perM2;
     const prezzo = sale ? rentOf(rec) : null;
     if (prezzo) {
       const at = rec.geo && preciseEnough(rec.geo) ? rec.geo : null;

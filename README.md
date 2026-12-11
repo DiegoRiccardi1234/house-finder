@@ -58,8 +58,8 @@ visit?" verdict** — plus a dashboard to track what you already contacted or di
 
 ### ✨ Features
 
-- **Five channels, one archive** — portal emails (IMAP), Subito, Immobiliare, Idealista and Facebook
-  (groups + Marketplace) are normalised into a single deduplicated store.
+- **Eight channels, one archive** — portal emails (IMAP), Subito, Immobiliare, Idealista, Bakeca,
+  Wikicasa, Casa.it and Facebook (groups + Marketplace) are normalised into a single deduplicated store.
 - **Rent or buy** — each search is for renting or for buying. Houses for sale get an estimated
   mortgage payment, purchase costs, cash needed and price per m² against the houses nearby.
 - **Criteria in plain language** — no rule DSL: you write what you want in `data/criteria.md`
@@ -95,6 +95,9 @@ visit?" verdict** — plus a dashboard to track what you already contacted or di
 | **Subito** | headed browser, reads `__NEXT_DATA__` | desktop only |
 | **Immobiliare** | headed browser, reads `__NEXT_DATA__` | desktop only |
 | **Idealista** | headed browser, DOM + detail page fetch | desktop only |
+| **Bakeca** | headed browser, reads the page's ld+json + detail page | desktop only, many private landlords |
+| **Wikicasa** | headed browser, reads the page's ld+json + detail page | desktop only, agencies only |
+| **Casa.it** | headed browser, reads `__INITIAL_STATE__` + detail page | desktop only |
 | **Facebook** | groups + Marketplace on your own logged-in browser session | optional, see below |
 
 Why e-mail too: the portals publish **saved searches with instant e-mail alerts** for free. Reading
@@ -246,8 +249,8 @@ più una dashboard per tenere traccia di chi hai già contattato o scartato.
 
 ### ✨ Funzionalità
 
-- **Cinque canali, un solo archivio** — mail dei portali (IMAP), Subito, Immobiliare, Idealista e
-  Facebook (gruppi + Marketplace) normalizzati in un archivio unico deduplicato.
+- **Otto canali, un solo archivio** — mail dei portali (IMAP), Subito, Immobiliare, Idealista, Bakeca,
+  Wikicasa, Casa.it e Facebook (gruppi + Marketplace) normalizzati in un archivio unico deduplicato.
 - **Criteri in linguaggio naturale** — nessun DSL di regole: scrivi cosa cerchi in `data/criteria.md`
   (budget, must-have, whitelist quartieri), a giudicare ci pensa il modello.
 - **Una chiamata AI per gruppo** — `scoreBatch` manda ~10 annunci per richiesta ed estrae i **campi
@@ -280,6 +283,9 @@ più una dashboard per tenere traccia di chi hai già contattato o scartato.
 | **Subito** | browser headed, legge `__NEXT_DATA__` | solo PC |
 | **Immobiliare** | browser headed, legge `__NEXT_DATA__` | solo PC |
 | **Idealista** | browser headed, DOM + fetch della pagina di dettaglio | solo PC |
+| **Bakeca** | browser headed, legge l'ld+json della pagina + la scheda | solo PC, molti privati |
+| **Wikicasa** | browser headed, legge l'ld+json della pagina + la scheda | solo PC, solo agenzie |
+| **Casa.it** | browser headed, legge `__INITIAL_STATE__` + la scheda | solo PC |
 | **Facebook** | gruppi + Marketplace sulla tua sessione browser | opzionale, vedi sotto |
 
 Perché anche la mail: i portali offrono gratis le **ricerche salvate con notifica immediata**. Leggere

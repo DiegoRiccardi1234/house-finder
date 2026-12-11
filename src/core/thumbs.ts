@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { imageHeaders, isAllowedImageHost, normalizeImageUrl } from './img-fetch.js';
+import { fetchImageViaBrowser, needsBrowser } from './browser-images.js';
 
 /**
  * Cache locale delle miniature.
@@ -39,6 +40,21 @@ const TYPE_BY_EXT: Record<string, string> = {
   '.gif': 'image/gif',
 };
 const EXTS = Object.keys(TYPE_BY_EXT);
+
+/**
+ * Il formato letto dai primi byte. Wikicasa (images.wk-cdn.it) manda le foto come
+ * `application/octet-stream` (visto l'11/12): dal solo header sembrerebbero non immagini.
+ */
+export function sniffImageType(buf: Uint8Array): string | null {
+  const at = (i: number, ...bytes: number[]) => bytes.every((b, k) => buf[i + k] === b);
+  const ascii = (i: number, s: string) => at(i, ...[...s].map((c) => c.charCodeAt(0)));
+  if (at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg';
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return 'image/png';
+  if (ascii(0, 'RIFF') && ascii(8, 'WEBP')) return 'image/webp';
+  if (ascii(4, 'ftypavif') || ascii(4, 'ftypavis')) return 'image/avif';
+  if (ascii(0, 'GIF8')) return 'image/gif';
+  return null;
+}
 
 /**
  * Identità dell'immagine ai fini della cache.
@@ -125,23 +141,34 @@ export async function cacheThumb(rawUrl: string | null | undefined): Promise<str
   if (hit && !stale) return THUMB_URL_PREFIX + hit;
 
   try {
-    const get = (target: URL) => fetch(target.toString(), {
-      headers: imageHeaders(target.hostname),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    let res = await get(u);
-    if (!res.ok) return stale ? THUMB_URL_PREFIX + stale : null;
-    let type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    const jpeg = type === 'image/avif' ? jpegVariant(u) : null;
-    if (jpeg) {
-      const alt = await get(jpeg).catch(() => null);
-      const altType = (alt?.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-      if (alt?.ok && altType === 'image/jpeg') { res = alt; type = altType; }
+    let type: string;
+    let buf: Buffer;
+    if (needsBrowser(u.hostname)) {
+      const got = await fetchImageViaBrowser(u.toString());
+      if (!got) return null;
+      ({ type, body: buf } = got);
+    } else {
+      const get = (target: URL) => fetch(target.toString(), {
+        headers: imageHeaders(target.hostname),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      let res = await get(u);
+      if (!res.ok) return stale ? THUMB_URL_PREFIX + stale : null;
+      type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      const jpeg = type === 'image/avif' ? jpegVariant(u) : null;
+      if (jpeg) {
+        const alt = await get(jpeg).catch(() => null);
+        const altType = (alt?.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+        if (alt?.ok && altType === 'image/jpeg') { res = alt; type = altType; }
+      }
+      if (stale && type === 'image/avif') return THUMB_URL_PREFIX + stale;
+      buf = Buffer.from(await res.arrayBuffer());
     }
-    if (stale && type === 'image/avif') return THUMB_URL_PREFIX + stale;
+    // Header generico (octet-stream, Wikicasa): decide il contenuto. Mai al posto di un tipo vero:
+    // un HTML di errore resta HTML.
+    if (!EXT_BY_TYPE[type] && /^(application\/octet-stream|binary\/octet-stream|)$/.test(type)) type = sniffImageType(buf) ?? type;
     const ext = EXT_BY_TYPE[type];
     if (!ext) return null; // HTML di errore travestito da immagine, o formato che non sappiamo servire
-    const buf = Buffer.from(await res.arrayBuffer());
     if (!buf.length || buf.length > MAX_BYTES) return null;
 
     const file = hash + ext;
