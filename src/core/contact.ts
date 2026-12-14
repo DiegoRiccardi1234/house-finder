@@ -157,6 +157,35 @@ export function samePortalHouse(a: StoredListing, b: StoredListing): boolean {
   return preciseEnough(a.geo) && preciseEnough(b.geo) && haversineKm(a.geo, b.geo) <= SAME_BUILDING_KM;
 }
 
+const agencyName = (r: StoredListing): string | null =>
+  r.listing.advertiser?.company ? r.listing.advertiser.name?.toLowerCase().replace(/[^a-z0-9]/g, '') || null : null;
+
+/** La stessa agenzia, col nome scritto dal portale. Un privato o un nome mancante non è mai la stessa. */
+export function sameAgency(a: StoredListing, b: StoredListing): boolean {
+  const na = agencyName(a);
+  return !!na && na === agencyName(b);
+}
+
+/**
+ * La stessa agenzia ha ripubblicato lo stesso annuncio sullo stesso portale, con un numero nuovo:
+ * stessi prezzo, locali e m² (esatti), stessa via e stesso civico. Diego, 14/12 su via Osasco 32
+ * (Patrizia Milanesi, due annunci su Idealista e due su Casa.it): «stessa agenzia = una scheda».
+ * Due agenzie diverse restano due schede (via De Canal 31, 09/12: possono essere due alloggi).
+ */
+export function sameAgencyRepost(a: StoredListing, b: StoredListing): boolean {
+  if (a.listing.source !== b.listing.source || a.key === b.key || !sameAgency(a, b)) return false;
+  const v = (r: StoredListing) => ({
+    rooms: r.fields?.locali ?? r.listing.rooms ?? null,
+    price: r.fields?.prezzo ?? r.listing.price ?? null,
+    m2: r.fields?.m2 ?? r.listing.sizeSqm ?? null,
+  });
+  const x = v(a), y = v(b);
+  if (x.rooms == null || x.price == null || x.m2 == null) return false;
+  if (x.rooms !== y.rooms || x.price !== y.price || x.m2 !== y.m2) return false;
+  const ca = civicOf(a);
+  return !!ca && ca === civicOf(b) && sameStreet(streetKey(a), streetKey(b));
+}
+
 /** Chi pubblica, solo se lo sa il codice (testo del servizio o dato del portale). Mai il parere dell'AI. */
 export function knownContact(l: Listing): ContactType | null {
   return contactOf(l, null);

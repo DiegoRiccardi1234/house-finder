@@ -200,6 +200,39 @@ test('stessa casa su due portali: ne resta una, l\'altra è un doppione col link
   applyRules([dc1, dc2], profile(), NOW);
   assert.deepEqual([dc1.auto?.rule, dc2.status], ['doppione', 'new']);
 
+  // Via Osasco 32 (14/12 su C): la stessa agenzia ha due annunci identici su Idealista e due su
+  // Casa.it. Diego (14/12): stessa agenzia + stesso annuncio sullo stesso portale = una scheda sola.
+  const osa = (source: string, id: string, firstSeen: string, score: number) => on(source, id,
+    { indirizzo: 'via Osasco 32', prezzo: 500, m2: 50 }, { firstSeen, listing: { source, id, url: `https://www.${source}.it/${id}`, title: 'Bilocale', price: 500, advertiser: { company: true, name: 'PATRIZIA MILANESI' } } }, score);
+  const idOld = osa('idealista', '37657096', '2026-12-06T21:50:00Z', 52);
+  const casaOld = osa('casa', '55343241', '2026-12-11T16:37:00Z', 60);
+  const idNew = osa('idealista', '37803900', '2026-12-14T14:07:00Z', 72);
+  const casaNew = osa('casa', '55442278', '2026-12-14T14:08:00Z', 70);
+  applyRules([idOld, casaOld, idNew, casaNew], profile(), NOW);
+  assert.deepEqual([idOld, casaOld, idNew, casaNew].map((r) => r.status), ['dismissed', 'dismissed', 'new', 'dismissed']);
+  assert.match(casaNew.auto!.reason, /è già in lista su Idealista/);
+  assert.match(idOld.auto!.reason, /l'agenzia ha ripubblicato la stessa casa: è già in lista su Idealista/);
+  // Da solo sullo stesso portale vale lo stesso; con un civico diverso no.
+  const r1 = osa('idealista', '1', '2026-12-06T21:50:00Z', 60), r2 = osa('idealista', '2', '2026-12-14T14:07:00Z', 70);
+  applyRules([r1, r2], profile(), NOW);
+  assert.deepEqual([r1.status, r2.status], ['dismissed', 'new']);
+  const r3 = osa('idealista', '3', NOW, 60);
+  r3.fields!.indirizzo = 'via Osasco 30';
+  const r4 = osa('idealista', '4', NOW, 70);
+  applyRules([r3, r4], profile(), NOW);
+  assert.deepEqual([r3.status, r4.status], ['new', 'new']);
+
+  // Via De Canal 31 (09/12): due agenzie diverse su Immobiliare restano due schede, anche se la
+  // copia Idealista e Casa.it di una delle due somiglia a tutte e due.
+  const dcan = (source: string, id: string, m2: number, agency: string, score: number) => on(source, id,
+    { indirizzo: 'via Bernardo De Canal 31', prezzo: 500, m2 }, { listing: { source, id, url: `https://www.${source}.it/${id}`, title: 'Bilocale', price: 500, advertiser: { company: true, name: agency } } }, score);
+  const attico = dcan('immobiliare', '133177996', 55, 'Attico Sistemi', 80);
+  const polimm = dcan('immobiliare', '122170818', 50, 'Polimmobiliar Group', 80);
+  const attId = dcan('idealista', '37024762', 55, 'Attico Sistemi', 75);
+  const attCasa = dcan('casa', '54882953', 55, 'Attico Sistemi', 72);
+  applyRules([polimm, attId, attico, attCasa], profile(), NOW);
+  assert.deepEqual([attico.status, polimm.status, attId.status, attCasa.status], ['new', 'new', 'dismissed', 'dismissed']);
+
   // Case diverse: m² troppo lontani anche nella stessa via, senza m², civici diversi, o solo vicine.
   for (const [fa, fb] of [
     [{ indirizzo: 'via Caboto', locali: 1, m2: 30 }, { indirizzo: 'via Caboto', locali: 1, m2: 20 }],

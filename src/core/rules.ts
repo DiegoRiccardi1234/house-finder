@@ -10,7 +10,7 @@ import { MUTUO } from '../config/profile.js';
 import { transitKey, savesOutsideArea } from './transit.js';
 import { checkRequirements } from './requirements.js';
 import { pairKey } from './walk.js';
-import { contactOf, isPaidService, paidServiceNames, sameHouseAs, samePortalHouse } from './contact.js';
+import { contactOf, isPaidService, paidServiceNames, sameAgency, sameAgencyRepost, sameHouseAs, samePortalHouse } from './contact.js';
 import { FB_MAX_POST_AGE_DAYS } from '../config/facebook.js';
 
 const isFbSource = (s: string): boolean => s === 'fb-group' || s === 'fb-marketplace';
@@ -582,13 +582,30 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
   // com'è la casa (seminterrato, voto, inquilino): la copia mai votata non torna in lista al posto
   // suo (09/12, Pagliani 19: seminterrato su Idealista, la copia Immobiliare ricompariva senza voto).
   const houseRule = (r: StoredListing): boolean => HOUSE_RULES.has(decided.get(r)?.v?.rule ?? '');
-  const done = new Set<StoredListing>();
   const pool = list.filter((r) => isVisible(r) || !decided.has(r) || houseRule(r));
-  for (const rec of pool) {
-    if (done.has(rec)) continue;
-    const same = [rec, ...pool.filter((o) => o !== rec && !done.has(o) && samePortalHouse(rec, o))];
+  // Gruppi per catena di coppie (portali diversi, o la stessa agenzia che ripubblica sullo stesso
+  // portale), ma due annunci dello stesso portale stanno insieme solo se sono una ripubblicazione:
+  // via De Canal 31 (09/12) su Immobiliare con due agenzie resta due schede. Le coppie della stessa
+  // agenzia si legano per prime. Il 14/12 via Osasco 32 (due annunci su Idealista e due su Casa.it)
+  // restava in lista due volte: il gruppo partiva dalla prima copia e lasciava fuori la quarta.
+  const edges: [StoredListing, StoredListing, number][] = [];
+  for (let i = 0; i < pool.length; i++) {
+    for (let j = i + 1; j < pool.length; j++) {
+      const a = pool[i]!, b = pool[j]!;
+      if (samePortalHouse(a, b) || sameAgencyRepost(a, b)) edges.push([a, b, sameAgency(a, b) ? 0 : 1]);
+    }
+  }
+  edges.sort((x, y) => x[2] - y[2]);
+  const groupOf = new Map<StoredListing, StoredListing[]>(pool.map((r) => [r, [r]]));
+  for (const [a, b] of edges) {
+    const ga = groupOf.get(a)!, gb = groupOf.get(b)!;
+    if (ga === gb) continue;
+    if (ga.some((x) => gb.some((y) => x.listing.source === y.listing.source && !sameAgencyRepost(x, y)))) continue;
+    const merged = [...ga, ...gb];
+    for (const r of merged) groupOf.set(r, merged);
+  }
+  for (const same of new Set(groupOf.values())) {
     if (same.length < 2) continue;
-    for (const r of same) done.add(r);
     // Tiene: una scelta dell'utente, poi il privato (niente provvigione), poi il voto più alto, poi il più vecchio.
     same.sort((a, b) =>
       Number(decided.has(a)) - Number(decided.has(b))
@@ -608,7 +625,9 @@ export function applyRules(records: Iterable<StoredListing>, p: Profile, nowIso:
       const gia = ownerVisible
         ? `è già in lista su ${dove}`
         : ownerRule && HOUSE_RULES.has(ownerRule.rule) ? `è già scartata su ${dove} (${ownerRule.reason})` : `l'hai già scartata su ${dove}`;
-      d.v = { rule: 'doppione', reason: `doppione: la stessa casa ${gia} (stessi prezzo, locali e m², stesso indirizzo)` };
+      // Stesso portale: è la stessa agenzia che ha ripubblicato l'annuncio (`sameAgencyRepost`).
+      const what = r.listing.source === owner!.listing.source ? 'l\'agenzia ha ripubblicato la stessa casa:' : 'la stessa casa';
+      d.v = { rule: 'doppione', reason: `doppione: ${what} ${gia} (stessi prezzo, locali e m², stesso indirizzo)` };
       d.ask = null;
       if (ownerVisible && !owner!.alsoIn?.includes(r.listing.url)) {
         owner!.alsoIn = Array.from(new Set([...(owner!.alsoIn ?? []), r.listing.url])).slice(0, 10);

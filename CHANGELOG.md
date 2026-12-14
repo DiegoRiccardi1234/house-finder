@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.2] - 2026-12-14
+
+### Fixed
+- An agency that publishes the same house again on the same portal, with a new listing number, now
+  shows up as one card: same agency, same price, rooms, m², street and number. The other copies go to
+  "duplicate" with their link, and can be brought back. Two different agencies on the same portal
+  still give two cards, because they can be two identical flats in the same building.
+- Duplicates are grouped along the whole chain of copies, not just from the first one found. On 14/12
+  via Osasco 32 (two listings on Idealista and two on Casa.it, one agency) was still listed twice.
+
 ## [1.17.1] - 2026-12-14
 
 ### Fixed
