@@ -11,7 +11,8 @@ import { writeJsonAtomic } from '../core/atomic.js';
  * annunci Idealista (fra cui via Pasquale Paoli, 400 €, 5 minuti a piedi) mai entrati in archivio.
  *
  * Si va avanti finché:
- * - una pagina intera è già in archivio (gli annunci sono in ordine di data: dopo ci sono i vecchi);
+ * - una pagina intera è già in archivio (gli annunci sono in ordine di data: dopo ci sono i vecchi),
+ *   contando solo gli annunci che la ricerca vuole (`isRelevant`);
  * - si arriva al tetto di pagine (più alto alla prima scansione di quel portale);
  * - il portale non ha più risultati (pagina vuota o uguale alla precedente);
  * - una pagina dopo la prima si blocca o fallisce: le pagine già lette restano, con l'errore detto.
@@ -25,6 +26,13 @@ export interface PageOptions {
   isKnown?: (l: Listing) => boolean;
   /** Fermarsi a una pagina tutta già vista (default sì). No alla prima lettura a fondo; `isKnown` resta per altro (dettagli). */
   stopOnKnown?: boolean;
+  /**
+   * L'annuncio interessa alla ricerca (locali, prezzo)? Chi non interessa non entra in archivio, quindi
+   * non è mai «già visto»: per lo stop conta solo chi interessa. Senza: tutti. Casa.it e Wikicasa non
+   * filtrano i locali nell'indirizzo, e il 14/12 i trilocali di ogni pagina tenevano aperte tutte le
+   * pagine (Casa.it al tetto di 6 con 3 case nuove).
+   */
+  isRelevant?: (l: Listing) => boolean;
   /** Pausa fra due pagine, per non sembrare un robot (default ~2 s, casuale). */
   pauseMs?: number;
   /** Come è andata: pagine lette e perché si è fermato. */
@@ -93,7 +101,9 @@ export async function paginate(readPage: (n: number) => Promise<Listing[]>, opts
       stop = 'agency';
       break;
     }
-    if (opts.isKnown && opts.stopOnKnown !== false && fresh.every(opts.isKnown)) {
+    // Una pagina di soli annunci che non interessano non dice niente sull'età: si va avanti.
+    const relevant = opts.isRelevant ? fresh.filter(opts.isRelevant) : fresh;
+    if (opts.isKnown && opts.stopOnKnown !== false && relevant.length && relevant.every(opts.isKnown)) {
       stop = 'known';
       break;
     }

@@ -31,6 +31,26 @@ test('paginate: si ferma alla prima pagina tutta già vista, al tetto, o a fine 
   assert.deepEqual(await run({ maxPages: 6 }, async (n) => pages[Math.min(n, 2)]!), { ids: 'abcd', report: { pages: 3, stop: 'end' } });
 });
 
+test('paginate: gli annunci che la ricerca non vuole non tengono aperte le pagine (Casa.it e Wikicasa, 14/12)', async () => {
+  // Portale senza filtro locali: in ogni pagina ci sono trilocali che l'app scarta prima dell'archivio,
+  // quindi non sono mai «già visti». Il 14/12 Casa.it arrivava al tetto di 6 pagine con 3 case nuove.
+  const mk = (id: string, rooms: number): Listing => ({ source: 'casa', id, url: id, title: id, price: 500, rooms });
+  const book: Record<number, Listing[]> = {
+    1: [mk('a', 2), mk('t1', 3)],
+    2: [mk('b', 2), mk('t2', 4)],
+    3: [mk('t3', 3)],
+    4: [mk('c', 1)],
+  };
+  const known = new Set(['b', 'c']);
+  const isKnown = (l: Listing) => known.has(l.id);
+  const isRelevant = (l: Listing) => (l.rooms ?? 0) <= 2;
+  assert.deepEqual(await run({ maxPages: 6, isKnown, isRelevant }, async (n) => book[n] ?? []), { ids: 'at1bt2', report: { pages: 2, stop: 'known' } });
+  assert.deepEqual(await run({ maxPages: 6, isKnown }, async (n) => book[n] ?? []), { ids: 'at1bt2t3c', report: { pages: 4, stop: 'known' } }, 'senza: come prima');
+  // Una pagina di soli annunci scartati non dice niente sull'età: si va avanti.
+  known.add('a');
+  assert.deepEqual(await run({ maxPages: 6, isKnown, isRelevant }, async (n) => [book[3]!, book[1]!][n - 1] ?? []), { ids: 't3at1', report: { pages: 2, stop: 'known' } });
+});
+
 test('paginate: un blocco dopo la prima pagina tiene quelle lette; sulla prima fallisce', async () => {
   const blocked = async (n: number) => { if (n === 3) throw new BlockedError('captcha'); return pages[n]!; };
   const r = await run({ maxPages: 6 }, blocked);
@@ -125,4 +145,21 @@ test('gruppi Facebook: lettura completa se mai fatta o più vecchia di 24 ore, p
   assert.equal(fbGroupDeep({ [fbGroupDepthKey(url)]: '2026-12-10T08:00:00Z' }, url, now), false);
   assert.equal(fbGroupDeep({ [fbGroupDepthKey(url)]: '2026-12-09T20:00:00Z' }, url, now), true);
   assert.equal(fbGroupDeep({ [fbGroupDepthKey(url)]: 'rotto' }, url, now), true);
+});
+
+test('stesse pagine, una lettura: Wikicasa e Casa.it non distinguono monolocali e bilocali (14/12)', async () => {
+  const { sharedReadKey } = await import('../src/core/pipeline.js');
+  const { wikicasa } = await import('../src/sources/wikicasa.js');
+  const { casa } = await import('../src/sources/casa.js');
+  const area: [number, number][] = [[45.03, 7.64], [45.06, 7.64], [45.06, 7.67]];
+  const mono = { id: 'torino-monolocale', city: 'torino', label: 'm', maxPrice: 825, minRooms: 1, maxRooms: 1, area };
+  const bilo = { ...mono, id: 'torino-bilocale', label: 'b', minRooms: 2, maxRooms: 2 };
+  assert.equal(sharedReadKey(wikicasa, mono), sharedReadKey(wikicasa, bilo));
+  assert.equal(sharedReadKey(casa, mono), sharedReadKey(casa, bilo));
+  // I portali coi locali nell'indirizzo restano due letture; la gemella «solo privati» è un'altra.
+  assert.notEqual(sharedReadKey(immobiliare, mono), sharedReadKey(immobiliare, bilo));
+  assert.notEqual(sharedReadKey(casa, mono), sharedReadKey(casa, { ...mono, privati: true }));
+  // Area o tetto diversi: pagine diverse.
+  assert.notEqual(sharedReadKey(wikicasa, mono), sharedReadKey(wikicasa, { ...bilo, area: [...area, [45.03, 7.67]] }));
+  assert.notEqual(sharedReadKey(casa, mono), sharedReadKey(casa, { ...bilo, maxPrice: 700 }));
 });

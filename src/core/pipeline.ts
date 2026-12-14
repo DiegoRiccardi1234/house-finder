@@ -1,4 +1,4 @@
-import type { GeoPoint, Listing } from './types.js';
+import type { GeoPoint, Listing, SearchProfile, Source } from './types.js';
 import { dedupKey, groupCityOf, textSignature } from './state.js';
 import { applyRules, areaNote, checkRules, cityOf } from './rules.js';
 import { budgetLimits } from './budget.js';
@@ -696,6 +696,22 @@ export async function runEmail(opts: RunOptions): Promise<EmailRun> {
  * Import dinamico di Playwright (il resto della pipeline resta leggero). Filtra le `sources`
  * per nome-canale e applica il filtro `matches` del profilo. Un `RunResult` per canale.
  */
+/**
+ * Ricerche con la stessa chiave aprono le stesse pagine: stesso portale, stesso indirizzo, stessa
+ * gemella «solo privati», stessa area. Il 14/12 Wikicasa e Casa.it (i locali non stanno
+ * nell'indirizzo) leggevano due volte le stesse pagine, per i monolocali e per i bilocali. Un
+ * indirizzo che non si costruisce non si unisce a niente: la ricerca fallisce da sola, come prima.
+ */
+export function sharedReadKey(source: Pick<Source, 'name' | 'buildUrl'>, s: SearchProfile): string {
+  let url: string;
+  try {
+    url = source.buildUrl(s);
+  } catch {
+    url = `?${s.id}`;
+  }
+  return `${source.name}|${s.privati ? 'privati' : ''}|${url}|${s.area ? JSON.stringify(s.area) : ''}`;
+}
+
 export async function runScrapers(channels: ChannelId[], opts: RunOptions): Promise<RunResult[]> {
   const log = resolveLog(opts);
   const wanted = channels.filter((c) => SCRAPER_CHANNELS.includes(c));
@@ -727,6 +743,26 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
   const succeededBy = new Map<ChannelId, number>();
   for (const s of active) collectedBy.set(s.name as ChannelId, []);
 
+  // La ricerca come la riceve il portale: tetto di prezzo alto e, per chi sa farlo, l'area.
+  const searchFor = (source: (typeof active)[number], variant: SearchProfile): SearchProfile => {
+    const capped = portalCap ? { ...variant, maxPrice: Math.max(variant.maxPrice, portalCap) } : variant;
+    // 1.17.0: chi sa cercare in un'area (Immobiliare, Idealista, Casa.it col disegno, Wikicasa coi
+    // quartieri) cerca solo lì; Subito e Bakeca no (`Source.area`): perderebbero i privati.
+    const area = source.area ? portalSearchArea(fullProfile, variant.city) : null;
+    return area ? { ...capped, area } : capped;
+  };
+  // Con `cercaPrivati` ogni ricerca ha una gemella «solo privati» (vedi `SearchProfile.privati`).
+  const variantsOf = (profile: SearchProfile): SearchProfile[] => (fullProfile.cercaPrivati ? [profile, { ...profile, privati: true }] : [profile]);
+  // Le ricerche che aprono le stesse pagine si leggono una volta (`sharedReadKey`).
+  const sameReads = new Map<string, SearchProfile[]>();
+  for (const profile of searches) for (const source of active) for (const variant of variantsOf(profile)) {
+    if (variant.privati && source.privati === 'no') continue;
+    const s = searchFor(source, variant);
+    const k = sharedReadKey(source, s);
+    sameReads.set(k, [...(sameReads.get(k) ?? []), s]);
+  }
+  const readDone = new Map<string, { label: string; listings: Listing[] }>();
+
   const browser = await launchBrowser();
   try {
     // `let`: la lettura delle pagine la rinnova quando un portale blocca la sessione (`renewCtx`).
@@ -734,46 +770,56 @@ export async function runScrapers(channels: ChannelId[], opts: RunOptions): Prom
     try {
       for (const profile of searches) {
         if (stopRequested(opts)) break;
-        // Con `cercaPrivati` ogni ricerca ha una gemella «solo privati» (vedi `SearchProfile.privati`).
-        const variants = fullProfile.cercaPrivati ? [profile, { ...profile, privati: true }] : [profile];
+        const variants = variantsOf(profile);
         for (const source of active) for (const variant of variants) {
           if (stopRequested(opts)) break;
           if (variant.privati && source.privati === 'no') continue; // il portale non sa cercare solo privati
           const ch = source.name as ChannelId;
           const label = variant.privati ? `${profile.id} (solo privati)` : profile.id;
           try {
-            const capped = portalCap ? { ...variant, maxPrice: Math.max(variant.maxPrice, portalCap) } : variant;
-            // 1.17.0: chi sa cercare in un'area (Immobiliare, Idealista, Casa.it col disegno, Wikicasa coi
-            // quartieri) cerca solo lì; Subito e Bakeca no (`Source.area`): perderebbero i privati.
-            const area = source.area ? portalSearchArea(fullProfile, profile.city) : null;
-            const search = area ? { ...capped, area } : capped;
-            // La prima volta a fondo, poi fino alle pagine già viste (vedi `pagingPlan`).
-            const key = depthKey(source.name, search);
-            const plan = pagingPlan(depth, key);
-            let pages = '';
-            const listings = await source.fetch(search, ctx, {
-              maxPages: plan.maxPages,
-              signal: opts.signal,
-              isKnown: (l) => !opts.store.isNew(l),
-              stopOnKnown: plan.stopOnKnown,
-              // Subito, Bakeca e Casa.it filtrano davvero; gli altri mettono i privati in testa: alla prima agenzia si smette.
-              ...(variant.privati && (source.privati ?? 'ordine') === 'ordine' ? { stopWhen: (l: Listing) => l.advertiser?.company === true } : {}),
-              wantsDetail: (l) => (search.contratto === 'vendita' ? (l.contratto = 'vendita') : true) && opts.store.isNew(l) && matches(l, search)
-                && !checkRules(provisionalRecord(l, dedupKey(l), ch, undefined, profile.city), fullProfile, paidNames),
-              report: (r) => {
-                pages = describePages(r) + (plan.deep ? ', prima lettura a fondo' : '');
-                if (plan.deep && readToDepth(r)) {
-                  depth[key] = new Date().toISOString();
-                  depthChanged = true;
-                }
-                if (r.error) {
-                  const es = errorsBy.get(ch) ?? [];
-                  es.push(`${label}: ${r.error} (le pagine prima sono state lette)`);
-                  errorsBy.set(ch, es);
-                }
-              },
-            });
-            log(`[${ch}] ${label}: ${pages} · ${listings.length} raccolti`);
+            const search = searchFor(source, variant);
+            const readKey = sharedReadKey(source, search);
+            const group = sameReads.get(readKey) ?? [search];
+            // Interessa a una delle ricerche che leggono queste pagine: conta per lo stop e per le schede.
+            const wanted = (l: Listing) => group.some((s) => matches(l, s));
+            const prior = readDone.get(readKey);
+            let listings: Listing[];
+            if (prior) {
+              listings = prior.listings;
+              log(`[${ch}] ${label}: stesse pagine di ${prior.label}, lette una volta · ${listings.length} raccolti`);
+            } else {
+              // La prima volta a fondo, poi fino alle pagine già viste (vedi `pagingPlan`). Con più
+              // ricerche sulle stesse pagine: a fondo se lo è una di loro, e il segno vale per tutte.
+              const keys = group.map((s) => depthKey(source.name, s));
+              const plans = keys.map((k) => pagingPlan(depth, k));
+              const plan = plans.find((p) => p.deep) ?? plans[0]!;
+              let pages = '';
+              listings = await source.fetch(search, ctx, {
+                maxPages: plan.maxPages,
+                signal: opts.signal,
+                isKnown: (l) => !opts.store.isNew(l),
+                isRelevant: wanted,
+                stopOnKnown: plan.stopOnKnown,
+                // Subito, Bakeca e Casa.it filtrano davvero; gli altri mettono i privati in testa: alla prima agenzia si smette.
+                ...(variant.privati && (source.privati ?? 'ordine') === 'ordine' ? { stopWhen: (l: Listing) => l.advertiser?.company === true } : {}),
+                wantsDetail: (l) => (search.contratto === 'vendita' ? (l.contratto = 'vendita') : true) && opts.store.isNew(l) && wanted(l)
+                  && !checkRules(provisionalRecord(l, dedupKey(l), ch, undefined, profile.city), fullProfile, paidNames),
+                report: (r) => {
+                  pages = describePages(r) + (plan.deep ? ', prima lettura a fondo' : '');
+                  if (plan.deep && readToDepth(r)) {
+                    for (const k of keys) depth[k] = new Date().toISOString();
+                    depthChanged = true;
+                  }
+                  if (r.error) {
+                    const es = errorsBy.get(ch) ?? [];
+                    es.push(`${label}: ${r.error} (le pagine prima sono state lette)`);
+                    errorsBy.set(ch, es);
+                  }
+                },
+              });
+              readDone.set(readKey, { label, listings });
+              log(`[${ch}] ${label}: ${pages} · ${listings.length} raccolti`);
+            }
             succeededBy.set(ch, (succeededBy.get(ch) ?? 0) + 1);
             const bucket = collectedBy.get(ch)!;
             for (const l of listings) {

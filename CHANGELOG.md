@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.1] - 2026-12-14
+
+### Fixed
+- Wikicasa and Casa.it now stop at the pages already seen. Their links can't filter by number of
+  rooms, so every page carried three-room flats that the app drops before saving: they never counted
+  as "already seen" and kept every page open. Now only the listings your searches want decide when to
+  stop. On 14/12 Casa.it went from 16 pages to 3 and Wikicasa from 42 to 10, with the same houses found.
+- Searches that open the same pages are read once. Wikicasa and Casa.it gave the same results for
+  one-room and two-room searches, and read them twice.
+
 ## [1.17.0] - 2026-12-11
 
 ### Changed
